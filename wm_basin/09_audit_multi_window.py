@@ -105,6 +105,18 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--batch-size", type=int, default=6, help="Probe gradient micro-batch size (default: 6)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--gpu-memory-utilization", type=float, default=0.55)
+    p.add_argument(
+        "--wn-rules",
+        type=Path,
+        default=None,
+        help="Optional ACL Watermark Neutralization (WN) rule JSON; attaches VLLMInverseWatermarkProcessor at inference",
+    )
+    p.add_argument(
+        "--wn-strength",
+        type=float,
+        default=2.5,
+        help="Inverse logit bias strength when --wn-rules is provided (default: 2.5)",
+    )
     p.add_argument("--only-score", action="store_true", help="Skip sampling & gradient; re-score existing window grads")
     p.add_argument("--overwrite", action="store_true")
     return p.parse_args()
@@ -143,7 +155,15 @@ def sample_missing_windows(
         return
 
     # 1. Try reusing exact-prompt responses from an earlier run (e.g. suspects_mw)
-    reuse_cache = load_reuse_cache(args.work_dir, args.reuse_responses_from, args.suspect_name)
+    # Never reuse unpatched responses when WN inference patch is enabled.
+    if args.wn_rules is not None and args.reuse_responses_from:
+        print(
+            f"[mw:{args.suspect_name}] Ignoring --reuse-responses-from because --wn-rules is active.",
+            flush=True,
+        )
+        reuse_cache = {}
+    else:
+        reuse_cache = load_reuse_cache(args.work_dir, args.reuse_responses_from, args.suspect_name)
     reused_rows_total = 0
     reused_full_windows = 0
     still_pending: list[tuple[int, Path, Path, list[dict], dict[tuple[int, int], dict]]] = []
@@ -197,6 +217,18 @@ def sample_missing_windows(
     import torch
     from vllm import LLM, SamplingParams
 
+    wn_processor = None
+    if args.wn_rules is not None:
+        from baseline_acl.inverse_watermark import RuleTable, VLLMInverseWatermarkProcessor
+
+        rules = RuleTable.load(args.wn_rules)
+        wn_processor = VLLMInverseWatermarkProcessor(rules, strength=float(args.wn_strength), cache_tensors=True)
+        print(
+            f"[mw:{args.suspect_name}] Loaded WN inverse watermark patch: "
+            f"rules={args.wn_rules} (strength={args.wn_strength}, max_prefix={rules.max_prefix})",
+            flush=True,
+        )
+
     missing_prompts_total = sum(
         len(rows) * args.num_samples_per_prompt - len(cached_map)
         for _, _, _, rows, cached_map in still_pending
@@ -230,17 +262,18 @@ def sample_missing_windows(
                             continue
                         prompt = render_prompt_with_fallback(tokenizer, r["messages"], args.max_prompt_tokens)
                         all_prompts.append(prompt)
-                        all_params.append(
-                            SamplingParams(
-                                n=1,
-                                temperature=args.temperature,
-                                top_p=args.top_p,
-                                max_tokens=args.max_new_tokens,
-                                repetition_penalty=1.0,
-                                seed=args.seed + w_idx * 1_000_003 + s_idx * 100_003 + r["prompt_idx"],
-                                skip_special_tokens=True,
-                            )
+                        sp_kwargs = dict(
+                            n=1,
+                            temperature=args.temperature,
+                            top_p=args.top_p,
+                            max_tokens=args.max_new_tokens,
+                            repetition_penalty=1.0,
+                            seed=args.seed + w_idx * 1_000_003 + s_idx * 100_003 + r["prompt_idx"],
+                            skip_special_tokens=True,
                         )
+                        if wn_processor is not None:
+                            sp_kwargs["logits_processors"] = [wn_processor]
+                        all_params.append(SamplingParams(**sp_kwargs))
                         all_slots.append((g_pos, s_idx, r_pos, r))
 
             t0 = time.time()
@@ -438,6 +471,8 @@ def score_all_windows(
     report = {
         "suspect_name": args.suspect_name,
         "suspect_model": args.suspect_model,
+        "wn_rules": str(args.wn_rules) if args.wn_rules is not None else None,
+        "wn_strength": float(args.wn_strength) if args.wn_rules is not None else None,
         "role": role,
         "num_keys": K,
         "true_key": bank_keys[0],

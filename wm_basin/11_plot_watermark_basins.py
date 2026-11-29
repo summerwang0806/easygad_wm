@@ -148,6 +148,28 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
         "group": "gad_switch",
         "label": "Clean-Warmup → KGW-GAD",
     },
+    # ACL Watermark Neutralization (WN) inference-time logit-bias baselines (3 core configs)
+    "wn_delta3_warmup_s2.5": {
+        "path": "/app/wwx/EasyGAD/checkpoints/te_old_st_Qwen2.5-0.5B_gamma0.5_delta3_new/warmup/global_step_1813/actor/huggingface",
+        "group": "delta3",
+        "label": "WN (δ=3) Warmup",
+        "wn_rules": "wn/acl_rules_tp_warmup_Qwen2.5-0.5B_gamma0.5_delta3_fp32.json",
+        "wn_strength": 2.5,
+    },
+    "wn_delta3_gad_s2.5": {
+        "path": "/app/wwx/EasyGAD/checkpoints/te_old_st_Qwen2.5-0.5B_gamma0.5_delta3_new/gad/global_step_1813/actor/huggingface",
+        "group": "delta3",
+        "label": "WN (δ=3) GAD",
+        "wn_rules": "wn/acl_rules_gad_Qwen2.5-0.5B_gamma0.5_delta3_fp32.json",
+        "wn_strength": 2.5,
+    },
+    "wn_delta6_gad_s4.0": {
+        "path": "/app/wwx/EasyGAD/checkpoints/kgwwarmup_kgwgad_gamma0.5_delta6/gad/global_step_1813/actor/huggingface",
+        "group": "delta6",
+        "label": "WN (δ=6) GAD",
+        "wn_rules": "wn/acl_rules_tp_gad_Qwen2.5-0.5B_gamma0.5_delta6_fp32.json",
+        "wn_strength": 4.0,
+    },
 }
 
 
@@ -451,6 +473,11 @@ class FastOpenWeightKGWScorer:
         for inp, attn, score_mask, prev_tokens in raw_batches:
             prev_row_idx = torch.tensor([prev_to_row[int(t)] for t in prev_tokens.tolist()], dtype=torch.long, device=device)
             b_idx, t_idx = score_mask.nonzero(as_tuple=True)
+            # Store exact up-to-4-token prefix contexts for fast vectorized WN rule compilation
+            contexts = [
+                tuple(inp[int(bi), max(0, int(ti) - 3) : int(ti) + 1].tolist())
+                for bi, ti in zip(b_idx.tolist(), t_idx.tolist())
+            ]
             total_pos += int(prev_row_idx.numel())
             self.batches.append(
                 {
@@ -460,6 +487,7 @@ class FastOpenWeightKGWScorer:
                     "t_idx": t_idx.to(device),
                     "prev_tokens": prev_tokens.to(device, dtype=torch.int64),
                     "prev_row_idx": prev_row_idx,
+                    "contexts": contexts,
                 }
             )
         self.num_traces = len(encoded)
@@ -470,20 +498,82 @@ class FastOpenWeightKGWScorer:
             flush=True,
         )
 
-    def score_model(self, model) -> tuple[float, float, int, int]:
+    def compile_wn_patch(self, rules_path: Path | str, strength: float) -> dict[str, Any]:
+        """Precompute exact vectorized GPU logit bias tensors for an ACL WN rule table."""
+        import torch
+        from baseline_acl.inverse_watermark import RuleTable
+
+        rp = Path(rules_path)
+        if not rp.is_absolute():
+            rp = ROOT / rp
+        t0 = time.time()
+        rules = RuleTable.load(rp)
+        global_bias = torch.zeros((self.vocab_size,), dtype=torch.float32)
+        for tok_id, val in rules.global_scores.items():
+            if 0 <= tok_id < self.vocab_size and val:
+                global_bias[tok_id] = float(strength) * float(val)
+        global_bias_gpu = global_bias.to(device=self.device, dtype=torch.bfloat16)
+
+        batch_patches = []
+        total_cond = 0
+        for batch in self.batches:
+            pos_list: list[int] = []
+            tok_list: list[int] = []
+            val_list: list[float] = []
+            for pos_i, ctx in enumerate(batch["contexts"]):
+                if not rules.max_prefix:
+                    continue
+                extra: dict[int, float] = {}
+                max_l = min(len(ctx), rules.max_prefix)
+                for length in range(1, max_l + 1):
+                    match = rules.prefix_scores.get(ctx[-length:])
+                    if match is None:
+                        continue
+                    weight, scores = match
+                    if not weight:
+                        continue
+                    for tok_id, sc in scores.items():
+                        if 0 <= tok_id < self.vocab_size and sc:
+                            extra[tok_id] = extra.get(tok_id, 0.0) + float(strength) * float(weight) * float(sc)
+                for tok_id, delta_v in extra.items():
+                    if delta_v != 0.0:
+                        pos_list.append(pos_i)
+                        tok_list.append(tok_id)
+                        val_list.append(delta_v)
+            total_cond += len(pos_list)
+            batch_patches.append(
+                (
+                    torch.tensor(pos_list, dtype=torch.long, device=self.device),
+                    torch.tensor(tok_list, dtype=torch.long, device=self.device),
+                    torch.tensor(val_list, dtype=torch.bfloat16, device=self.device),
+                )
+            )
+        print(
+            f"[basin_eval] Compiled WN GPU patch: {rp.name} (strength={strength}, "
+            f"cond_entries={total_cond:,}) in {time.time() - t0:.2f}s",
+            flush=True,
+        )
+        return {"global_bias": global_bias_gpu, "batches": batch_patches}
+
+    def score_model(self, model, wn_patch: dict[str, Any] | None = None) -> tuple[float, float, int, int]:
         """Return (neg_log10_p, z_score, unique_green, unique_total) with bigram deduplication."""
         import torch
 
         all_pair_keys = []
         all_green_flags = []
         with torch.inference_mode():
-            for batch in self.batches:
+            for b_num, batch in enumerate(self.batches):
                 out = model(
                     input_ids=batch["input_ids"],
                     attention_mask=batch["attention_mask"],
                     use_cache=False,
                 )
                 sel_logits = out.logits[batch["b_idx"], batch["t_idx"], : self.vocab_size]
+                if wn_patch is not None:
+                    sel_logits = sel_logits - wn_patch["global_bias"].to(sel_logits.dtype)
+                    cp, ct, cv = wn_patch["batches"][b_num]
+                    if cp.numel():
+                        sel_logits[cp, ct] -= cv.to(sel_logits.dtype)
                 preds = sel_logits.argmax(dim=-1)
                 is_green = self.green_table[batch["prev_row_idx"], preds]
                 # Encode unique (prev_token, pred_token) bigram key in int64
@@ -550,6 +640,7 @@ def compute_model_basin(
     slice_n: int,
     cache_path: Path,
     device,
+    wn_patch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     import torch
     from tqdm import tqdm
@@ -579,7 +670,7 @@ def compute_model_basin(
     try:
         # Center point (0, 0)
         set_perturbed_weights(gpu_params, center_gpu, u_wm_gpu, u_task_gpu, 0.0, 0.0)
-        c_nlp, c_z, c_g, c_n = scorer.score_model(model)
+        c_nlp, c_z, c_g, c_n = scorer.score_model(model, wn_patch=wn_patch)
 
         total_evals = grid_n * grid_n + 2 * slice_n
         pbar = tqdm(total=total_evals, desc=f"basin:{model_name}", unit="pt")
@@ -588,7 +679,7 @@ def compute_model_basin(
         for i_t, tt in enumerate(t_task_grid):
             for j_w, tw in enumerate(t_wm_grid):
                 set_perturbed_weights(gpu_params, center_gpu, u_wm_gpu, u_task_gpu, float(tw), float(tt))
-                nlp, z, _, _ = scorer.score_model(model)
+                nlp, z, _, _ = scorer.score_model(model, wn_patch=wn_patch)
                 nlp_2d[i_t, j_w] = nlp
                 z_2d[i_t, j_w] = z
                 pbar.update(1)
@@ -596,7 +687,7 @@ def compute_model_basin(
         # 1D slice along watermark axis
         for k, tw in enumerate(slice_coords):
             set_perturbed_weights(gpu_params, center_gpu, u_wm_gpu, u_task_gpu, float(tw), 0.0)
-            nlp, z, _, _ = scorer.score_model(model)
+            nlp, z, _, _ = scorer.score_model(model, wn_patch=wn_patch)
             nlp_wm_1d[k] = nlp
             z_wm_1d[k] = z
             pbar.update(1)
@@ -604,7 +695,7 @@ def compute_model_basin(
         # 1D slice along task axis
         for k, tt in enumerate(slice_coords):
             set_perturbed_weights(gpu_params, center_gpu, u_wm_gpu, u_task_gpu, 0.0, float(tt))
-            nlp, z, _, _ = scorer.score_model(model)
+            nlp, z, _, _ = scorer.score_model(model, wn_patch=wn_patch)
             nlp_task_1d[k] = nlp
             z_task_1d[k] = z
             pbar.update(1)
@@ -933,7 +1024,7 @@ def plot_group_gallery(
         r, c = divmod(idx, ncols)
         axes[r][c].axis("off")
 
-    fig.subplots_adjust(right=0.91, top=0.88, wspace=0.25, hspace=0.35)
+    fig.subplots_adjust(right=0.91, top=0.83, wspace=0.25, hspace=0.38)
     if cf is not None:
         cbar_ax = fig.add_axes([0.93, 0.14, 0.018, 0.70])
         fig.colorbar(cf, cax=cbar_ax, label="$-\\log_{10} p$")
@@ -1054,7 +1145,7 @@ def main() -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     if args.models == ["ALL"]:
-        target_models = [k for k, v in DEFAULT_MODELS.items() if v["group"] != "gad_switch"]
+        target_models = [k for k, v in DEFAULT_MODELS.items() if v["group"] != "gad_switch" and not k.startswith("wn_")]
     elif args.models == ["GAD_SWITCH"]:
         target_models = [
             "kgwwarmup_cleangad_warmup",
@@ -1085,6 +1176,7 @@ def main() -> None:
             "up_dipper_delta6_gad",
             "tp_delta6_warmup",
             "tp_delta6_gad",
+            "wn_delta6_gad_s4.0",
             "clean_gad_control",
             "base_qwen25_05b",
         ]
@@ -1097,6 +1189,8 @@ def main() -> None:
             "up_dipper_delta3_gad",
             "tp_delta3_warmup",
             "tp_delta3_gad",
+            "wn_delta3_warmup_s2.5",
+            "wn_delta3_gad_s2.5",
             "clean_gad_control",
             "base_qwen25_05b",
         ]
@@ -1233,6 +1327,13 @@ def main() -> None:
                 else:
                     axis_u_wm = u_wm_cpu
 
+                wn_patch = None
+                if "wn_rules" in DEFAULT_MODELS[mname]:
+                    wn_patch = scorer.compile_wn_patch(
+                        DEFAULT_MODELS[mname]["wn_rules"],
+                        float(DEFAULT_MODELS[mname].get("wn_strength", 2.5)),
+                    )
+
                 data = compute_model_basin(
                     model_name=f"{group_name}/{mname}",
                     model_path=DEFAULT_MODELS[mname]["path"],
@@ -1246,6 +1347,7 @@ def main() -> None:
                     slice_n=args.slice_n,
                     cache_path=cache_file,
                     device=device,
+                    wn_patch=wn_patch,
                 )
             group_data[mname] = data
 
