@@ -258,6 +258,14 @@ def parse_args() -> argparse.Namespace:
             "direct 3D/1D visual contrast (steep peak for KGW, lower hill for UP, flat zero for TP & Clean)."
         ),
     )
+    p.add_argument(
+        "--invert-z",
+        action="store_true",
+        help=(
+            "Invert the 3D Z-axis (0 at top, high -log10 p plunging downward) and use viridis_r colormap "
+            "to match Chang et al. Figure 3's literal downward 'Watermark Basin' orientation."
+        ),
+    )
     p.add_argument("--only-plot", action="store_true", help="Re-render all plots from saved .npz caches (CPU only)")
     p.add_argument("--overwrite", action="store_true", help="Recompute existing .npz grid caches")
     return p.parse_args()
@@ -620,11 +628,37 @@ def set_perturbed_weights(
 
 
 def measure_half_width(coords: np.ndarray, vals: np.ndarray, threshold: float) -> float:
-    """Measure total span along 1D slice where -log10(p) >= threshold around 0."""
-    above = coords[vals >= threshold]
-    if above.size == 0:
+    """Measure contiguous basin width containing t=0 where -log10(p) >= threshold (0.0 if center < threshold)."""
+    if coords.size == 0 or vals.size == 0:
         return 0.0
-    return float(above.max() - above.min())
+    zero_idx = int(np.argmin(np.abs(coords)))
+    if float(vals[zero_idx]) < threshold:
+        return 0.0
+
+    left = zero_idx
+    while left > 0 and float(vals[left - 1]) >= threshold:
+        left -= 1
+    right = zero_idx
+    n = int(vals.size)
+    while right < n - 1 and float(vals[right + 1]) >= threshold:
+        right += 1
+
+    # Linearly interpolate threshold crossings at left/right boundaries for sub-grid precision
+    if left > 0:
+        v0, v1 = float(vals[left - 1]), float(vals[left])
+        frac = (threshold - v0) / max(v1 - v0, 1e-12)
+        x_left = float(coords[left - 1]) + frac * float(coords[left] - coords[left - 1])
+    else:
+        x_left = float(coords[0])
+
+    if right < n - 1:
+        v0, v1 = float(vals[right]), float(vals[right + 1])
+        frac = (v0 - threshold) / max(v0 - v1, 1e-12)
+        x_right = float(coords[right]) + frac * float(coords[right + 1] - coords[right])
+    else:
+        x_right = float(coords[-1])
+
+    return float(max(0.0, x_right - x_left))
 
 
 def compute_model_basin(
@@ -742,6 +776,8 @@ def plot_single_model_figure3(
     data: dict[str, Any],
     out_path: Path,
     vmax: float | None = None,
+    own_axis: bool = False,
+    invert_z: bool = False,
 ) -> None:
     import matplotlib
 
@@ -760,6 +796,10 @@ def plot_single_model_figure3(
 
     W, T = np.meshgrid(t_wm, t_task)
     z_cap = max(float(nlp_2d.max()), float(nlp_w.max()), float(nlp_t.max()), 5.0) if vmax is None else max(vmax, 5.0)
+    cmap_obj = cm.viridis_r if invert_z else cm.coolwarm
+    cmap_name = "viridis_r" if invert_z else "coolwarm"
+    x_axis_lbl = "own residual $w_m$ ($L_2$)" if own_axis else "watermark dir. $w$ ($L_2$)"
+    red_curve_lbl = "own residual $\\hat{\\Delta}_{\\mathrm{res}}^{(m)}$" if own_axis else "watermark dir. $\\hat{\\Delta}_{\\mathrm{wm}}$"
 
     fig = plt.figure(figsize=(15.5, 4.6), dpi=220)
 
@@ -769,7 +809,7 @@ def plot_single_model_figure3(
         W,
         T,
         nlp_2d,
-        cmap=cm.coolwarm,
+        cmap=cmap_obj,
         vmin=0.0,
         vmax=z_cap,
         linewidth=0.15,
@@ -777,18 +817,22 @@ def plot_single_model_figure3(
         antialiased=True,
         alpha=0.95,
     )
-    ax1.scatter([0.0], [0.0], [c_nlp + 0.02 * z_cap], color="#d62728", s=95, marker="*", zorder=10, edgecolors="black", linewidths=0.5)
-    ax1.set_xlabel("watermark dir. $w$ ($L_2$)", fontsize=9, labelpad=6)
+    star_z = max(0.0, c_nlp - 0.02 * z_cap) if invert_z else (c_nlp + 0.02 * z_cap)
+    ax1.scatter([0.0], [0.0], [star_z], color="#d62728", s=95, marker="*", zorder=10, edgecolors="black", linewidths=0.5)
+    ax1.set_xlabel(x_axis_lbl, fontsize=9, labelpad=6)
     ax1.set_ylabel("task dir. $d_{\\mathrm{task}}$ ($L_2$)", fontsize=9, labelpad=6)
     ax1.set_zlabel("$-\\log_{10} p$", fontsize=9, labelpad=4)
-    ax1.set_zlim(0.0, z_cap * 1.05)
+    if invert_z:
+        ax1.set_zlim(z_cap * 1.05, 0.0)
+    else:
+        ax1.set_zlim(0.0, z_cap * 1.05)
     ax1.view_init(elev=28, azim=-52)
     ax1.set_title("3D Watermark Basin", fontsize=11, fontweight="bold", pad=8)
 
     # Panel 2: 2D contour map (matches Chang et al. Fig. 3 Middle)
     ax2 = fig.add_subplot(1, 3, 2)
     levels = np.linspace(0.0, z_cap, 18)
-    cf = ax2.contourf(W, T, nlp_2d, levels=levels, cmap="coolwarm", extend="max")
+    cf = ax2.contourf(W, T, nlp_2d, levels=levels, cmap=cmap_name, extend="max")
     ax2.contour(W, T, nlp_2d, levels=levels[::2], colors="k", linewidths=0.35, alpha=0.45)
     ax2.axhline(0.0, color="white", linestyle="--", linewidth=0.7, alpha=0.7)
     ax2.axvline(0.0, color="white", linestyle="--", linewidth=0.7, alpha=0.7)
@@ -796,14 +840,14 @@ def plot_single_model_figure3(
     cbar = fig.colorbar(cf, ax=ax2, fraction=0.046, pad=0.04)
     cbar.set_label("$-\\log_{10} p$", fontsize=9)
     ax2.set_aspect("equal", adjustable="box")
-    ax2.set_xlabel("watermark dir. $w$ ($L_2$)", fontsize=10)
+    ax2.set_xlabel(x_axis_lbl, fontsize=10)
     ax2.set_ylabel("task dir. $d_{\\mathrm{task}}$ ($L_2$)", fontsize=10)
     ax2.set_title("2D Basin Contour", fontsize=11, fontweight="bold")
     ax2.legend(loc="upper right", fontsize=8.5, framealpha=0.85)
 
     # Panel 3: 1D slices through center model (matches Chang et al. Fig. 3 Right)
     ax3 = fig.add_subplot(1, 3, 3)
-    ax3.plot(sc, nlp_w, color="#d62728", linewidth=2.2, label="watermark dir. $\\hat{\\Delta}_{\\mathrm{wm}}$")
+    ax3.plot(sc, nlp_w, color="#d62728", linewidth=2.2, label=red_curve_lbl)
     ax3.plot(sc, nlp_t, color="#2ca02c", linewidth=2.2, label="task dir. $\\hat{\\Delta}_{\\mathrm{task}}$")
     ax3.axhline(1.301, color="gray", linestyle=":", linewidth=1.2, label="$p=0.05$ ($-\\log_{10}p=1.30$)")
     ax3.axvline(0.0, color="black", linestyle="--", linewidth=0.8, alpha=0.4)
@@ -834,6 +878,8 @@ def plot_group_overview(
     projections: dict[str, dict[str, float]],
     member_names: list[str],
     out_path: Path,
+    own_axis: bool = False,
+    invert_z: bool = False,
 ) -> None:
     """Overview figure: (A) 2D basin of ref KGW-GAD with all models projected, (B) 1D wm-axis slices, (C) Along-wm bar."""
     import matplotlib
@@ -846,6 +892,7 @@ def plot_group_overview(
     nlp_2d = ref_data["nlp_2d"]
     W, T = np.meshgrid(t_wm, t_task)
     z_cap = max(float(nlp_2d.max()), 5.0)
+    cmap_name = "viridis_r" if invert_z else "coolwarm"
 
     style_map = {
         "kgwwarmup_cleangad_warmup": ("#d62728", "*", 175),
@@ -855,6 +902,7 @@ def plot_group_overview(
         "kgw": ("#d62728", "*", 170),
         "up_dipper": ("#ff7f0e", "D", 75),
         "tp": ("#1f77b4", "X", 95),
+        "wn": ("#17becf", "v", 95),
         "clean": ("#2ca02c", "s", 80),
         "base": ("#7f7f7f", "o", 75),
     }
@@ -881,6 +929,8 @@ def plot_group_overview(
             return (34, 24)
         if mname.startswith("kgw") and "warmup" in mname:
             return (26, -30)
+        if mname.startswith("wn"):
+            return (42, -26)
         if mname.startswith("up_dipper") and "warmup" in mname:
             return (52, 56)
         if mname.startswith("up_dipper") and "gad" in mname:
@@ -898,7 +948,7 @@ def plot_group_overview(
     # Panel A: 2D contour of canonical KGW-GAD + projected positions of all models
     ax = axes[0]
     levels = np.linspace(0.0, z_cap, 18)
-    cf = ax.contourf(W, T, nlp_2d, levels=levels, cmap="coolwarm", alpha=0.88, extend="max")
+    cf = ax.contourf(W, T, nlp_2d, levels=levels, cmap=cmap_name, alpha=0.88, extend="max")
     ax.contour(W, T, nlp_2d, levels=levels[::2], colors="k", linewidths=0.35, alpha=0.35)
     fig.colorbar(cf, ax=ax, fraction=0.046, pad=0.03, label="$-\\log_{10} p$")
     for mname in member_names:
@@ -939,7 +989,7 @@ def plot_group_overview(
     ax.set_ylabel("Projection along task axis $\\hat{\\Delta}_{\\mathrm{task}}$ ($L_2$)", fontsize=9.5)
     ax.set_title(f"(a) Models Projected onto {group_name} Basin", fontsize=11, fontweight="bold")
 
-    # Panel B: 1D watermark-axis slices across all models
+    # Panel B: 1D slices across all models
     ax2 = axes[1]
     for mname in member_names:
         if mname not in all_model_data:
@@ -951,9 +1001,13 @@ def plot_group_overview(
         ax2.plot(d["slice_coords"], d["nlp_wm_1d"], color=color, linestyle=ls, linewidth=1.9, label=lbl)
     ax2.axhline(1.301, color="gray", linestyle=":", linewidth=1.1, label="$p=0.05$")
     ax2.axvline(0.0, color="black", linestyle="--", linewidth=0.7, alpha=0.4)
-    ax2.set_xlabel("Perturbation along $\\hat{\\Delta}_{\\mathrm{wm}}$ ($L_2$)", fontsize=9.5)
+    if own_axis:
+        ax2.set_xlabel("Perturbation along own residual $\\hat{\\Delta}_{\\mathrm{res}}^{(m)}$ ($L_2$)", fontsize=9.5)
+        ax2.set_title("(b) 1D Own-Residual Slices per Model", fontsize=11, fontweight="bold")
+    else:
+        ax2.set_xlabel("Perturbation along $\\hat{\\Delta}_{\\mathrm{wm}}$ ($L_2$)", fontsize=9.5)
+        ax2.set_title("(b) 1D Watermark-Axis Slices per Model", fontsize=11, fontweight="bold")
     ax2.set_ylabel("$-\\log_{10} p$", fontsize=9.5)
-    ax2.set_title("(b) 1D Watermark-Axis Slices per Model", fontsize=11, fontweight="bold")
     ax2.grid(True, linestyle="--", alpha=0.35)
     ax2.legend(fontsize=7.5, loc="upper right", framealpha=0.88)
 
@@ -985,6 +1039,8 @@ def plot_group_gallery(
     all_model_data: dict[str, dict[str, Any]],
     member_names: list[str],
     out_path: Path,
+    own_axis: bool = False,
+    invert_z: bool = False,
 ) -> None:
     """2x4 side-by-side 2D contour gallery on a unified colorbar for instant visual comparison."""
     import matplotlib
@@ -997,6 +1053,8 @@ def plot_group_gallery(
         return
     z_cap = max([float(all_model_data[m]["nlp_2d"].max()) for m in avail] + [5.0])
     levels = np.linspace(0.0, z_cap, 18)
+    cmap_name = "viridis_r" if invert_z else "coolwarm"
+    x_lbl = "own residual $w_m$" if own_axis else "watermark dir. $w$"
 
     ncols = 4
     nrows = int(math.ceil(len(avail) / ncols))
@@ -1007,7 +1065,7 @@ def plot_group_gallery(
         ax = axes[r][c]
         d = all_model_data[mname]
         W, T = np.meshgrid(d["t_wm_grid"], d["t_task_grid"])
-        cf = ax.contourf(W, T, d["nlp_2d"], levels=levels, cmap="coolwarm", extend="max")
+        cf = ax.contourf(W, T, d["nlp_2d"], levels=levels, cmap=cmap_name, extend="max")
         ax.contour(W, T, d["nlp_2d"], levels=levels[::3], colors="k", linewidths=0.3, alpha=0.4)
         ax.scatter([0.0], [0.0], color="#d62728", s=110, marker="*", edgecolors="white", linewidths=0.8, zorder=6)
         lbl = DEFAULT_MODELS.get(mname, {}).get("label", mname)
@@ -1016,7 +1074,7 @@ def plot_group_gallery(
         ax.set_title(f"{lbl}\n$-\\log_{{10}}p={c_nlp:.1f}$ ($z={c_z:+.1f}$)", fontsize=9.5, fontweight="bold")
         ax.set_aspect("equal", adjustable="box")
         if r == nrows - 1:
-            ax.set_xlabel("watermark dir. $w$", fontsize=8.5)
+            ax.set_xlabel(x_lbl, fontsize=8.5)
         if c == 0:
             ax.set_ylabel("task dir. $d_{\\mathrm{task}}$", fontsize=8.5)
 
@@ -1038,6 +1096,7 @@ def plot_own_axis_comparison(
     all_model_data: dict[str, dict[str, Any]],
     member_names: list[str],
     out_path: Path,
+    invert_z: bool = False,
 ) -> None:
     """Publication 2xN comparison (Top: 3D Watermark Basins, Bottom: 1D Slices) on a UNIFIED Z/Y scale."""
     import matplotlib
@@ -1061,6 +1120,7 @@ def plot_own_axis_comparison(
         ]
         + [10.0]
     )
+    cmap_obj = cm.viridis_r if invert_z else cm.coolwarm
 
     ncols = len(avail)
     fig = plt.figure(figsize=(4.4 * ncols, 8.2), dpi=220)
@@ -1084,7 +1144,7 @@ def plot_own_axis_comparison(
             W,
             T,
             nlp_2d,
-            cmap=cm.coolwarm,
+            cmap=cmap_obj,
             vmin=0.0,
             vmax=z_cap,
             linewidth=0.12,
@@ -1092,10 +1152,11 @@ def plot_own_axis_comparison(
             antialiased=True,
             alpha=0.95,
         )
+        star_z = max(0.0, c_nlp - 0.025 * z_cap) if invert_z else (c_nlp + 0.025 * z_cap)
         ax3d.scatter(
             [0.0],
             [0.0],
-            [c_nlp + 0.025 * z_cap],
+            [star_z],
             color="#d62728",
             s=85,
             marker="*",
@@ -1103,7 +1164,10 @@ def plot_own_axis_comparison(
             edgecolors="black",
             linewidths=0.5,
         )
-        ax3d.set_zlim(0.0, z_cap * 1.05)
+        if invert_z:
+            ax3d.set_zlim(z_cap * 1.05, 0.0)
+        else:
+            ax3d.set_zlim(0.0, z_cap * 1.05)
         ax3d.view_init(elev=27, azim=-55)
         ax3d.set_xlabel("own residual $w_m$", fontsize=8.5, labelpad=4)
         ax3d.set_ylabel("task dir. $d_{\\mathrm{task}}$", fontsize=8.5, labelpad=4)
@@ -1215,33 +1279,42 @@ def main() -> None:
     ctrl_sd = None
     param_keys: list[str] = []
 
+    need_grid_compute = (not args.only_plot) and any(
+        (not (cache_dir / f"{gn}__{mn}.npz").exists()) or args.overwrite
+        for gn, _, ms in groups_to_run
+        for mn in ms
+    )
+
     if not args.only_plot:
         import torch
         from transformers import AutoTokenizer
 
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        traces_path = args.traces_path or (args.work_dir / "teacher_bank" / f"key_0000_{args.hash_key}.jsonl")
-        if not traces_path.exists():
-            raise FileNotFoundError(f"Teacher traces not found: {traces_path}")
+        if need_grid_compute:
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            traces_path = args.traces_path or (args.work_dir / "teacher_bank" / f"key_0000_{args.hash_key}.jsonl")
+            if not traces_path.exists():
+                raise FileNotFoundError(f"Teacher traces not found: {traces_path}")
 
-        teacher_tok = AutoTokenizer.from_pretrained(args.teacher_model, trust_remote_code=True)
-        vocab_size = len(teacher_tok)
-        student_tok = AutoTokenizer.from_pretrained(DEFAULT_MODELS["base_qwen25_05b"]["path"], trust_remote_code=True)
-        if student_tok.pad_token_id is None:
-            student_tok.pad_token = student_tok.eos_token
+            teacher_tok = AutoTokenizer.from_pretrained(args.teacher_model, trust_remote_code=True)
+            vocab_size = len(teacher_tok)
+            student_tok = AutoTokenizer.from_pretrained(DEFAULT_MODELS["base_qwen25_05b"]["path"], trust_remote_code=True)
+            if student_tok.pad_token_id is None:
+                student_tok.pad_token = student_tok.eos_token
 
-        scorer = FastOpenWeightKGWScorer(
-            traces_path=traces_path,
-            tokenizer=student_tok,
-            vocab_size=vocab_size,
-            hash_key=args.hash_key,
-            gamma=args.gamma,
-            num_traces=args.num_traces,
-            max_prompt_tokens=args.max_prompt_tokens,
-            max_response_tokens=args.max_response_tokens,
-            batch_size=args.eval_batch_size,
-            device=device,
-        )
+            scorer = FastOpenWeightKGWScorer(
+                traces_path=traces_path,
+                tokenizer=student_tok,
+                vocab_size=vocab_size,
+                hash_key=args.hash_key,
+                gamma=args.gamma,
+                num_traces=args.num_traces,
+                max_prompt_tokens=args.max_prompt_tokens,
+                max_response_tokens=args.max_response_tokens,
+                batch_size=args.eval_batch_size,
+                device=device,
+            )
+        else:
+            print("[basin] All .npz grid caches already exist; skipping GPU scorer init (CPU projection & plot refresh only).", flush=True)
 
         print("[basin] Loading base & clean_gad_control weights on CPU...", flush=True)
         base_sd = load_cpu_state_fp32(DEFAULT_MODELS["base_qwen25_05b"]["path"])
@@ -1379,6 +1452,8 @@ def main() -> None:
                 data=data,
                 out_path=out_dir / fig_name,
                 vmax=unified_vmax,
+                own_axis=args.own_axis,
+                invert_z=args.invert_z,
             )
 
             # Record geometry metrics
@@ -1406,6 +1481,7 @@ def main() -> None:
                 all_model_data=group_data,
                 member_names=members,
                 out_path=out_dir / f"comparison_3d_1d_{group_name}.png",
+                invert_z=args.invert_z,
             )
         if ref_model in group_data:
             plot_group_overview(
@@ -1416,12 +1492,16 @@ def main() -> None:
                 projections=group_projections,
                 member_names=members,
                 out_path=out_dir / f"overview_basin_{group_name}.png",
+                own_axis=args.own_axis,
+                invert_z=args.invert_z,
             )
         plot_group_gallery(
             group_name=group_name,
             all_model_data=group_data,
             member_names=members,
             out_path=out_dir / f"gallery_{group_name}.png",
+            own_axis=args.own_axis,
+            invert_z=args.invert_z,
         )
         summary["groups"][group_name] = {
             "ref_model": ref_model,
