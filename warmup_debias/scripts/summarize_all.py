@@ -11,13 +11,13 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 EXPERIMENTS = [
-    ("wd_d6_01_vanilla", "01_vanilla_sft_ctrl", "01_vanilla_sft_ctrl/eval"),
-    ("wd_d6_02_poe_uncond", "02_prompt_blind_poe", "02_prompt_blind_poe/step2_poe_student/eval"),
-    ("wd_d6_03_lexical_sink", "03_local_lexical_sink", "03_local_lexical_sink/eval"),
-    ("wd_d6_04_cross_loss_sam", "04_cross_loss_sam", "04_cross_loss_sam/eval"),
-    ("wd_d6_05_curv_adamw", "05_curvature_damped_adamw", "05_curvature_damped_adamw/eval"),
-    ("wd_d6_06_head_sam", "06_output_head_sam", "06_output_head_sam/eval"),
-    ("wd_d6_07_entropy_kl", "07_entropy_kl_anchor", "07_entropy_kl_anchor/eval"),
+    ("wd_d3_01_vanilla", "01_vanilla_sft_ctrl", "01_vanilla_sft_ctrl/eval"),
+    ("wd_d3_02_poe_uncond", "02_prompt_blind_poe", "02_prompt_blind_poe/step2_poe_student/eval"),
+    ("wd_d3_03_lexical_sink", "03_local_lexical_sink", "03_local_lexical_sink/eval"),
+    ("wd_d3_04_cross_loss_sam", "04_cross_loss_sam", "04_cross_loss_sam/eval"),
+    ("wd_d3_05_curv_adamw", "05_curvature_damped_adamw", "05_curvature_damped_adamw/eval"),
+    ("wd_d3_06_head_sam", "06_output_head_sam", "06_output_head_sam/eval"),
+    ("wd_d3_07_entropy_kl", "07_entropy_kl_anchor", "07_entropy_kl_anchor/eval"),
 ]
 
 
@@ -42,7 +42,7 @@ def fmt_float(val: Any, nd: int = 3) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runs-dir", type=str, default=str(REPO_ROOT / "warmup_debias/runs_delta6"))
+    parser.add_argument("--runs-dir", type=str, default=str(REPO_ROOT / "checkpoints/warmup_debias_delta3"))
     parser.add_argument("--output-md", type=str, default=str(REPO_ROOT / "warmup_debias/OVERNIGHT_RESULTS.md"))
     args = parser.parse_args()
 
@@ -55,7 +55,7 @@ def main() -> None:
     suspects = mw_summary.get("suspects", mw_summary) if isinstance(mw_summary, dict) else {}
 
     lines = [
-        "# Warmup Debiasing Overnight Results (KGW $\\gamma=0.5, \\delta=6.0$)",
+        "# Warmup Debiasing Overnight Results (KGW $\\gamma=0.5, \\delta=3.0$)",
         "",
         "> 理想目标：**`TPR@5%FPR` $\\to 0\\%$**，**`AUROC` 贴近 `0.50`（无反向过冲）**，且 **`ROUGE-L` 不降、`Seq-Rep-3` 不升**。",
         "",

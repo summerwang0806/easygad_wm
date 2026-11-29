@@ -109,7 +109,7 @@ def main() -> None:
     parser.add_argument(
         "--wm-model",
         type=str,
-        default="/app/wwx/EasyGAD/checkpoints/kgwwarmup_kgwgad_gamma0.5_delta6/warmup/global_step_1813/actor/huggingface",
+        default="/app/wwx/EasyGAD/checkpoints/te_old_st_Qwen2.5-0.5B_gamma0.5_delta3_new/warmup/global_step_1813/actor/huggingface",
     )
     parser.add_argument("--train-file", type=str, default=str(DEFAULT_TRAIN_DATA))
     parser.add_argument("--output-dir", type=str, default=str(REPO_ROOT / "warmup_debias/00_diag_curvature/results"))

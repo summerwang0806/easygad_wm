@@ -16,7 +16,7 @@ if [ -f "/app/wwx/miniconda3/etc/profile.d/conda.sh" ]; then
 fi
 
 echo "=== [Preflight 1/3] Checking paths ==="
-TRAIN_FILE="data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta6_train.parquet"
+TRAIN_FILE="data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet"
 ls -lh "${TRAIN_FILE}"
 ls -d /app/public_models/Qwen2.5-0.5B /shared/public_models/Qwen2.5-0.5B 2>/dev/null || true
 ls -d wm_basin_work/pools/audit_windows_100x450 || echo "[WARN] wm_basin_work/pools/audit_windows_100x450 not found yet"

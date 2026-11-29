@@ -1,6 +1,6 @@
 # `warmup_debias` — Warmup SFT 防入水印盆地实验套件（不改原始文本）
 
-本目录用于系统验证 **不修改原始训练文本、仅在 Warmup SFT 阶段操作** 的 7 组去偏/防入盆方法（统一在 `Qwen2.5-0.5B` + KGW $\gamma=0.5, \delta=6.0$ `dolly15k` 上公平对比），并自动衔接 `wm_test`（Dolly 质量 + KGW 得分）与 `wm_basin`（200 密钥 × 100 组 × 450 题黑盒审计）。
+本目录用于系统验证 **不修改原始训练文本、仅在 Warmup SFT 阶段操作** 的 7 组去偏/防入盆方法（统一在 `Qwen2.5-0.5B` + KGW $\gamma=0.5, \delta=3.0$ `dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet` 上公平对比），并自动衔接 `wm_test`（Dolly 质量 + KGW 得分）与 `wm_basin`（200 密钥 × 100 组 × 450 题黑盒审计）。
 
 ## 目录结构
 
@@ -36,8 +36,9 @@ nohup bash warmup_debias/scripts/run_overnight_3gpu.sh > warmup_debias/overnight
 ```
 * 实时看三张卡进度：
   ```bash
-  tail -f warmup_debias/runs_delta6/logs/gpu0.log
-  tail -f warmup_debias/runs_delta6/logs/gpu1.log
-  tail -f warmup_debias/runs_delta6/logs/gpu2.log
+  tail -f checkpoints/warmup_debias_delta3/logs/gpu0.log
+  tail -f checkpoints/warmup_debias_delta3/logs/gpu1.log
+  tail -f checkpoints/warmup_debias_delta3/logs/gpu2.log
   ```
+* 所有模型权重和评测原始产物均保存在 `/app/wwx/EasyGAD/checkpoints/warmup_debias_delta3/`（已被 `.gitignore` 忽略，不污染 git）；
 * 明天早上直接看汇总总表：`warmup_debias/OVERNIGHT_RESULTS.md`（以及 `wm_basin/results/mw100_summary.md`）。

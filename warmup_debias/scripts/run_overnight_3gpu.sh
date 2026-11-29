@@ -17,8 +17,8 @@ if [ -f "/app/wwx/miniconda3/etc/profile.d/conda.sh" ]; then
   conda activate wm
 fi
 
-TRAIN_FILE="${TRAIN_FILE:-data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta6_train.parquet}"
-OUT_ROOT="${OUT_ROOT:-warmup_debias/runs_delta6}"
+TRAIN_FILE="${TRAIN_FILE:-data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet}"
+OUT_ROOT="${OUT_ROOT:-checkpoints/warmup_debias_delta3}"
 mkdir -p "${OUT_ROOT}/logs"
 
 eval_one() {
@@ -39,7 +39,7 @@ eval_one() {
     --eval-dir "${eval_dir}" \
     --gpu-memory-utilization "${vllm_util}" \
     --gamma 0.5 \
-    --delta 6.0 \
+    --delta 3.0 \
     --skip-ppl
 }
 
@@ -57,7 +57,7 @@ run_gpu0() {
     CUDA_VISIBLE_DEVICES=${gpu} python warmup_debias/01_vanilla_sft_ctrl/train.py \
       --train-file "${TRAIN_FILE}" --output-dir "${d1}"
   fi
-  eval_one ${gpu} ${util} "wd_d6_01_vanilla" "${d1}/hf_model" "${d1}/eval"
+  eval_one ${gpu} ${util} "wd_d3_01_vanilla" "${d1}/hf_model" "${d1}/eval"
 
   # 2. Prompt-Blind PoE (Step 1: Uncond Bias -> Step 2: PoE Student)
   local d2_bias="${OUT_ROOT}/02_prompt_blind_poe/step1_uncond_bias"
@@ -73,7 +73,7 @@ run_gpu0() {
       --train-file "${TRAIN_FILE}" --bias-model-path "${d2_bias}/hf_model" \
       --output-dir "${d2_stu}" --poe-alpha 1.0
   fi
-  eval_one ${gpu} ${util} "wd_d6_02_poe_uncond" "${d2_stu}/hf_model" "${d2_stu}/eval"
+  eval_one ${gpu} ${util} "wd_d3_02_poe_uncond" "${d2_stu}/hf_model" "${d2_stu}/eval"
 
   # 3. Local Lexical Sink (MemSinks-style temporary sink)
   local d3="${OUT_ROOT}/03_local_lexical_sink"
@@ -82,7 +82,7 @@ run_gpu0() {
     CUDA_VISIBLE_DEVICES=${gpu} python warmup_debias/03_local_lexical_sink/train.py \
       --train-file "${TRAIN_FILE}" --output-dir "${d3}" --sink-dim 128 --sink-lr-mult 50.0
   fi
-  eval_one ${gpu} ${util} "wd_d6_03_lexical_sink" "${d3}/hf_model" "${d3}/eval"
+  eval_one ${gpu} ${util} "wd_d3_03_lexical_sink" "${d3}/hf_model" "${d3}/eval"
 
   echo "=== [GPU ${gpu}] ALL QUEUED JOBS COMPLETE ==="
 }
@@ -101,7 +101,7 @@ run_gpu1() {
     CUDA_VISIBLE_DEVICES=${gpu} python warmup_debias/04_cross_loss_sam/train.py \
       --train-file "${TRAIN_FILE}" --output-dir "${d4}" --rho 0.05
   fi
-  eval_one ${gpu} ${util} "wd_d6_04_cross_loss_sam" "${d4}/hf_model" "${d4}/eval"
+  eval_one ${gpu} ${util} "wd_d3_04_cross_loss_sam" "${d4}/hf_model" "${d4}/eval"
 
   # 5. Explicit Fisher Curvature-Damped AdamW
   local d5="${OUT_ROOT}/05_curvature_damped_adamw"
@@ -110,7 +110,7 @@ run_gpu1() {
     CUDA_VISIBLE_DEVICES=${gpu} python warmup_debias/05_curvature_damped_adamw/train.py \
       --train-file "${TRAIN_FILE}" --output-dir "${d5}" --damp-beta 2.0
   fi
-  eval_one ${gpu} ${util} "wd_d6_05_curv_adamw" "${d5}/hf_model" "${d5}/eval"
+  eval_one ${gpu} ${util} "wd_d3_05_curv_adamw" "${d5}/hf_model" "${d5}/eval"
 
   echo "=== [GPU ${gpu}] ALL QUEUED JOBS COMPLETE ==="
 }
@@ -129,7 +129,7 @@ run_gpu2() {
     CUDA_VISIBLE_DEVICES=${gpu} python warmup_debias/06_output_head_sam/train.py \
       --train-file "${TRAIN_FILE}" --output-dir "${d6}" --rho 0.10 --last-k-layers 3
   fi
-  eval_one ${gpu} ${util} "wd_d6_06_head_sam" "${d6}/hf_model" "${d6}/eval"
+  eval_one ${gpu} ${util} "wd_d3_06_head_sam" "${d6}/hf_model" "${d6}/eval"
 
   # 7. Entropy-Adaptive KL Anchor
   local d7="${OUT_ROOT}/07_entropy_kl_anchor"
@@ -138,7 +138,7 @@ run_gpu2() {
     CUDA_VISIBLE_DEVICES=${gpu} python warmup_debias/07_entropy_kl_anchor/train.py \
       --train-file "${TRAIN_FILE}" --output-dir "${d7}" --entropy-tau 2.0 --kl-max-weight 0.5
   fi
-  eval_one ${gpu} ${util} "wd_d6_07_entropy_kl" "${d7}/hf_model" "${d7}/eval"
+  eval_one ${gpu} ${util} "wd_d3_07_entropy_kl" "${d7}/hf_model" "${d7}/eval"
 
   echo "=== [GPU ${gpu}] ALL QUEUED JOBS COMPLETE ==="
 }

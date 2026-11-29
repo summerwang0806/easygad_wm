@@ -22,7 +22,7 @@ DEFAULT_BASE_MODEL_CANDIDATES = [
     "/shared/public_models/Qwen2.5-0.5B",
 ]
 
-DEFAULT_TRAIN_DATA = REPO_ROOT / "data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta6_train.parquet"
+DEFAULT_TRAIN_DATA = REPO_ROOT / "data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet"
 
 
 def resolve_base_model(explicit: str | None = None) -> str:
