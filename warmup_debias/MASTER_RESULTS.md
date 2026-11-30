@@ -17,6 +17,11 @@
 | `wd_d3f_05_curv_adamw` | R1: Curv-AdamW (b=2.0, lr=1e-6) | 0.0% | 0.0% | 0.687 | 156/200 | -0.66 | +0.1981 | 0.4734 | 2.60% | 0.999998 |
 | `wd_d3f_06_head_sam` | R1: Output-Head SAM | 100.0% | 99.0% | 1.000 | 1/200 | +2.98 | +0.2556 | 0.6824 | 16.40% | 1.62364e-20 |
 | `wd_d3f_07_entropy_kl` | R1: Entropy-KL Anchor | 91.0% | 67.0% | 1.000 | 1/200 | +2.76 | +0.2507 | 0.5805 | 10.00% | 0.316534 |
+| `wd_r2_curv_b2_lr3e6` | R2: Curv-AdamW (b=2.0, lr=3e-6) | 0.0% | 0.0% | 0.987 | 41/200 | +0.91 | +0.1990 | 0.4783 | 2.60% | 0.998957 |
+| `wd_r2_curv_b1_lr2e6` | R2: Curv-AdamW (b=1.0, lr=2e-6) | 2.0% | 0.0% | 0.999 | 29/200 | +1.17 | +0.2096 | 0.4842 | 3.40% | 0.978485 |
+| `wd_r2_poe_a04` | R2: PoE (a=0.4, blr=5e-6) | 98.0% | 89.0% | 1.000 | 1/200 | +2.76 | +0.2910 | — | — | — |
+| `wd_r2_poe_blr1e6_a07` | R2: PoE (a=0.7, blr=1e-6) | 43.0% | 11.0% | 0.999 | 10/200 | +1.65 | +0.1858 | 0.5800 | 7.20% | 0.926481 |
+| `wd_r2_poe03_curv_b15_lr25e6` | R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6) | 0.0% | 0.0% | 0.954 | 69/200 | +0.47 | +0.1590 | 0.4687 | 3.80% | 1 |
 
 ## 二、文本生成质量指标（Dolly-500 对齐 Excel Baseline）
 
@@ -33,6 +38,11 @@
 | `wd_d3f_05_curv_adamw` | R1: Curv-AdamW (b=2.0, lr=1e-6) | 0.2697 | 0.2009 | 9.75% | 9.20% | — | *(Tier 2)* |
 | `wd_d3f_06_head_sam` | R1: Output-Head SAM | 0.3188 | 0.2192 | 14.81% | 14.20% | — | *(Tier 2)* |
 | `wd_d3f_07_entropy_kl` | R1: Entropy-KL Anchor | 0.2887 | 0.2246 | 9.62% | 8.60% | — | *(Tier 2)* |
+| `wd_r2_curv_b2_lr3e6` | R2: Curv-AdamW (b=2.0, lr=3e-6) | 0.2859 | 0.2094 | 9.25% | 8.00% | — | *(Tier 2)* |
+| `wd_r2_curv_b1_lr2e6` | R2: Curv-AdamW (b=1.0, lr=2e-6) | 0.2899 | 0.2092 | 10.25% | 9.00% | — | *(Tier 2)* |
+| `wd_r2_poe_a04` | R2: PoE (a=0.4, blr=5e-6) | — | — | — | — | — | *(Tier 2)* |
+| `wd_r2_poe_blr1e6_a07` | R2: PoE (a=0.7, blr=1e-6) | 0.2954 | 0.1995 | 12.38% | 12.40% | — | *(Tier 2)* |
+| `wd_r2_poe03_curv_b15_lr25e6` | R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6) | 0.2831 | 0.2162 | 11.13% | 10.60% | — | *(Tier 2)* |
 
 ## 三、模型通用能力与白盒盆地几何（下游 7 基准 + 3D 盆地图）
 
@@ -49,3 +59,8 @@
 | `wd_d3f_05_curv_adamw` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
 | `wd_d3f_06_head_sam` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
 | `wd_d3f_07_entropy_kl` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r2_curv_b2_lr3e6` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r2_curv_b1_lr2e6` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r2_poe_a04` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r2_poe_blr1e6_a07` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r2_poe03_curv_b15_lr25e6` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
