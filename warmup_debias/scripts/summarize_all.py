@@ -38,6 +38,12 @@ ALL_EXPERIMENTS: list[tuple[str, str, str | None]] = [
     ("wd_r2_poe_a04", "R2: PoE (a=0.4, blr=5e-6)", "checkpoints/warmup_debias_round2/poe_a04/eval"),
     ("wd_r2_poe_blr1e6_a07", "R2: PoE (a=0.7, blr=1e-6)", "checkpoints/warmup_debias_round2/poe_blr1e6_a07/step2_student/eval"),
     ("wd_r2_poe03_curv_b15_lr25e6", "R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6)", "checkpoints/warmup_debias_round2/poe03_curv_b15_lr25e6/eval"),
+    # Round 3 (Hyperparameter-Free Route 1 vs Route 2 showdown, vanilla lr=1e-6)
+    ("wd_r3_auto_wiener_curv", "R3: Auto-Wiener-Curv (0-hp, lr=1e-6)", "checkpoints/warmup_debias_round3/auto_wiener_curv/eval"),
+    ("wd_r3_auto_sqrt_curv", "R3: Auto-Sqrt-Curv (0-hp, lr=1e-6)", "checkpoints/warmup_debias_round3/auto_sqrt_curv/eval"),
+    ("wd_r3_auto_proj_curv", "R3: Auto-Proj-Curv (Route1 Full, 0-hp)", "checkpoints/warmup_debias_round3/auto_proj_curv/eval"),
+    ("wd_r3_dual_adaptive_poe", "R3: Dual AdaptivePoE+Curv (Route2a, 0-hp)", "checkpoints/warmup_debias_round3/dual_adaptive_poe/eval"),
+    ("wd_r3_dual_conf_reg", "R3: Dual ConfReg+Curv (Route2b, 0-hp)", "checkpoints/warmup_debias_round3/dual_conf_reg/eval"),
 ]
 
 
@@ -92,9 +98,9 @@ def parse_dolly_report(path: Path | None) -> dict[str, str]:
     m = re.search(r'"fraction_answers_removed":\s*([0-9.]+)', txt)
     if m:
         out["severe_rep"] = f"{float(m.group(1)) * 100:.2f}%"
-    m = re.search(r"\| kgw \| [0-9]+ \| ([0-9.]+) \| [0-9.]+ \|.*PPL", txt)
+    m = re.search(r"### 固定参考模型 PPL[\s\S]*?\| kgw \| ([0-9.]+) \|", txt)
     if not m:
-        m = re.search(r'"kgw":\s*\{[^}]*"mean_ppl":\s*([0-9.]+)', txt)
+        m = re.search(r'"token_weighted_ppl":\s*([0-9.]+)', txt)
     if m:
         out["ppl"] = f"{float(m.group(1)):.2f}"
     m = re.search(r"\| kgw \| token 对去重 \| 500/500 \| [0-9.]+ \| [0-9.]+ \| [^|]+ \| [0-9]+ \(([0-9.]+%)\)", txt)
@@ -125,6 +131,7 @@ def main() -> None:
 
     mw_rows = parse_mw100_md(REPO_ROOT / "wm_basin/results/mw100_summary.md")
     r1_archive = REPO_ROOT / "warmup_debias/results_delta3_fp32"
+    r2_archive = REPO_ROOT / "warmup_debias/results_round2"
 
     t1 = [
         "## 一、水印去除与防入盆指标（WM-Basin 100×450 黑盒审计 + Dolly-500 KGW 检测）",
@@ -151,6 +158,8 @@ def main() -> None:
         report_md = None
         if eval_dir and (eval_dir / f"{exp_name}_dolly_report.md").exists():
             report_md = eval_dir / f"{exp_name}_dolly_report.md"
+        elif (r2_archive / f"{exp_name}_dolly_report.md").exists():
+            report_md = r2_archive / f"{exp_name}_dolly_report.md"
         elif (r1_archive / f"{exp_name}_dolly_report.md").exists():
             report_md = r1_archive / f"{exp_name}_dolly_report.md"
 
