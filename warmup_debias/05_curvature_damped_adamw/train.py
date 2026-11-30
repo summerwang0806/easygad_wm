@@ -110,7 +110,8 @@ def main() -> None:
                 u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
                 u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
                 u_lbl = mb["uncond_labels"].to(device, non_blocking=True)
-                loss_u = compute_causal_ce_loss(model(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    loss_u = compute_causal_ce_loss(model(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
                 loss_u.backward()
                 spur_loss_val += float(loss_u.item())
 
@@ -127,7 +128,8 @@ def main() -> None:
                 c_ids = mb["cond_input_ids"].to(device, non_blocking=True)
                 c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
                 c_lbl = mb["cond_labels"].to(device, non_blocking=True)
-                loss_c = compute_causal_ce_loss(model(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    loss_c = compute_causal_ce_loss(model(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
                 loss_c.backward()
                 task_loss_val += float(loss_c.item())
 

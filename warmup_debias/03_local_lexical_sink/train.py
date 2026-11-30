@@ -78,7 +78,7 @@ def main() -> None:
     model, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, device)
     hidden_size = int(model.config.hidden_size)
     vocab_size = int(model.config.vocab_size)
-    sink = LocalLexicalSink(hidden_size, vocab_size, bottleneck_dim=args.sink_dim).to(device=device, dtype=torch.bfloat16)
+    sink = LocalLexicalSink(hidden_size, vocab_size, bottleneck_dim=args.sink_dim).to(device=device, dtype=torch.float32)
 
     ds = WarmupSFTDataset(
         args.train_file,
@@ -131,15 +131,16 @@ def main() -> None:
             c_mask = batch["cond_attention_mask"].to(device, non_blocking=True)
             c_lbl = batch["cond_labels"].to(device, non_blocking=True)
 
-            out = model(input_ids=c_ids, attention_mask=c_mask)
-            with torch.no_grad():
-                tok_emb = embed_layer(c_ids).detach()
-            sink_logits = sink(tok_emb)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                out = model(input_ids=c_ids, attention_mask=c_mask)
+                with torch.no_grad():
+                    tok_emb = embed_layer(c_ids).detach()
+                sink_logits = sink(tok_emb)
 
-            combined_logits = out.logits + sink_logits
-            ce_loss = compute_causal_ce_loss(combined_logits, c_lbl)
-            reg_loss = args.sink_l2 * (sink_logits.float().pow(2).mean())
-            loss = (ce_loss + reg_loss) / grad_accum
+                combined_logits = out.logits + sink_logits
+                ce_loss = compute_causal_ce_loss(combined_logits, c_lbl)
+                reg_loss = args.sink_l2 * (sink_logits.float().pow(2).mean())
+                loss = (ce_loss + reg_loss) / grad_accum
             loss.backward()
             accum_loss += float(ce_loss.item()) / grad_accum
 

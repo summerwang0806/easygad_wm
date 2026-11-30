@@ -86,8 +86,9 @@ def main() -> None:
             c_mask = batch["cond_attention_mask"].to(device, non_blocking=True)
             c_lbl = batch["cond_labels"].to(device, non_blocking=True)
 
-            out = model(input_ids=c_ids, attention_mask=c_mask)
-            loss = compute_causal_ce_loss(out.logits, c_lbl) / grad_accum
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                out = model(input_ids=c_ids, attention_mask=c_mask)
+                loss = compute_causal_ce_loss(out.logits, c_lbl) / grad_accum
             loss.backward()
             accum_loss += float(loss.item())
 

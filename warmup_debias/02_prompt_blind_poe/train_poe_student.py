@@ -117,7 +117,8 @@ def main() -> None:
                 wm_u_logits = bias_model(input_ids=u_ids, attention_mask=u_mask).logits
                 base_u_logits = base_ref(input_ids=u_ids, attention_mask=u_mask).logits
 
-            stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits
 
             # Compute token-aligned PoE cross-entropy over response positions
             sample_losses = []

@@ -121,7 +121,8 @@ def main() -> None:
                 c_ids = mb["cond_input_ids"].to(device, non_blocking=True)
                 c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
                 c_lbl = mb["cond_labels"].to(device, non_blocking=True)
-                loss = compute_causal_ce_loss(model(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    loss = compute_causal_ce_loss(model(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
                 loss.backward()
                 loss1_val += float(loss.item())
 
@@ -149,7 +150,8 @@ def main() -> None:
                 c_ids = mb["cond_input_ids"].to(device, non_blocking=True)
                 c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
                 c_lbl = mb["cond_labels"].to(device, non_blocking=True)
-                loss = compute_causal_ce_loss(model(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    loss = compute_causal_ce_loss(model(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
                 loss.backward()
                 loss2_val += float(loss.item())
 

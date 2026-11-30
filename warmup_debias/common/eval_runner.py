@@ -50,6 +50,7 @@ def main() -> None:
 
     env = os.environ.copy()
     env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    env["VLLM_USE_V1"] = "0"
 
     status: dict[str, object] = {
         "exp_name": args.exp_name,

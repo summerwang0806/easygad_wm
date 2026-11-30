@@ -111,7 +111,8 @@ def main() -> None:
                 ce_w = (1.0 - gate).clamp(min=args.min_ce_weight)
                 kl_w = args.kl_max_weight * gate
 
-            stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits[:, :-1, :].float()
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits[:, :-1, :].float()
             shift_labels = c_lbl[:, 1:]
             valid_mask = (shift_labels != -100)
             denom = valid_mask.sum().clamp(min=1).float()

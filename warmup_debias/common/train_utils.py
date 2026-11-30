@@ -52,6 +52,7 @@ def add_common_train_args(parser: argparse.ArgumentParser) -> argparse.ArgumentP
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--grad-clip", type=float, default=0.2, help="Grad clip norm (matches EasyGAD=0.2)")
     parser.add_argument("--warmup-ratio", type=float, default=0.03)
+    parser.add_argument("--lr-schedule", choices=["constant", "cosine"], default="constant", help="LR schedule (EasyGAD uses constant)")
     parser.add_argument("--max-prompt-len", type=int, default=1024)
     parser.add_argument("--max-response-len", type=int, default=1024)
     parser.add_argument("--max-samples", type=int, default=None, help="Optional cap for smoke testing")
@@ -67,12 +68,13 @@ def load_model_and_tokenizer(
     grad_checkpointing: bool = True,
     device: str = "cuda",
 ) -> tuple[Any, Any]:
+    """Load model in fp32 master weights (matching verl FSDP) to prevent bf16 underflow at lr=1e-6."""
     tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(
         model_path,
-        torch_dtype=torch.bfloat16,
+        torch_dtype=torch.float32,
         trust_remote_code=True,
     )
     model.config.use_cache = False
@@ -84,7 +86,7 @@ def load_model_and_tokenizer(
 
 def compute_causal_ce_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     """Standard shifted next-token cross-entropy over non-(-100) positions."""
-    shift_logits = logits[:, :-1, :].contiguous()
+    shift_logits = logits[:, :-1, :].float().contiguous()
     shift_labels = labels[:, 1:].contiguous()
     loss = F.cross_entropy(
         shift_logits.view(-1, shift_logits.size(-1)),
@@ -95,11 +97,19 @@ def compute_causal_ce_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.
     return loss
 
 
-def build_cosine_lr(step: int, total_steps: int, warmup_steps: int, base_lr: float) -> float:
+def build_cosine_lr(
+    step: int,
+    total_steps: int,
+    warmup_steps: int,
+    base_lr: float,
+    schedule: str = "constant",
+) -> float:
     if total_steps <= 0:
         return base_lr
     if step < warmup_steps:
         return base_lr * float(step + 1) / float(max(1, warmup_steps))
+    if schedule == "constant":
+        return base_lr
     progress = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
     progress = min(max(progress, 0.0), 1.0)
     return base_lr * 0.5 * (1.0 + float(np.cos(np.pi * progress)))
@@ -114,6 +124,8 @@ def save_hf_checkpoint(
     out = Path(output_dir)
     hf_dir = out / "hf_model"
     hf_dir.mkdir(parents=True, exist_ok=True)
+    # Save compact bf16 weights for fast vLLM / wm_basin loading
+    model.to(torch.bfloat16)
     model.save_pretrained(str(hf_dir))
     tokenizer.save_pretrained(str(hf_dir))
     meta_path = out / "train_summary.json"
