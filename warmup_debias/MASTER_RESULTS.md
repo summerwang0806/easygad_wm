@@ -1,0 +1,51 @@
+# Warmup Debiasing 全面评测总表（KGW $\gamma=0.5, \delta=3.0$）
+
+> 每次新方法跑完自动更新本表；重型多卡指标（Qwen3-32B Judge / MT-Bench / 下游全套 / 3D 盆地图）在 Tier 2 批次补齐并自动填入。
+
+## 一、水印去除与防入盆指标（WM-Basin 100×450 黑盒审计 + Dolly-500 KGW 检测）
+
+| 实验 (`exp_name`) | 方案说明 | `WM TPR@5%` ↓ | `WM TPR@1%` ↓ | `WM AUROC` *(近0.5)* | `WM Rank` | `WM z` | `S(k*)` | `KGW AUROC` *(近0.5)* | `KGW p≤0.05(dd)` ↓ | `10k-tok p` ↑ |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `clean_gad_control` | Baseline: Clean-GAD | 0.0% | 0.0% | *(neg)* | 177/200 | -1.19 | +0.0250 | — | — | — |
+| `kgw_delta3_warmup` | Baseline: KGW-Warmup (verl) | 99.0% | 34.0% | 1.000 | 4/200 | +2.47 | -0.0115 | — | — | — |
+| `up_dipper_delta3_warmup` | Baseline: UP-DIPPER Warmup | 0.0% | 0.0% | 1.000 | 23/200 | +1.31 | -0.0557 | — | — | — |
+| `tp_delta3_warmup` | Baseline: TP Warmup | 0.0% | 0.0% | 0.584 | 166/200 | -1.01 | -0.0845 | — | — | — |
+| `wd_d3f_01_vanilla` | R1: Vanilla SFT (ctrl) | 100.0% | 100.0% | 1.000 | 1/200 | +3.42 | +0.3399 | 0.6875 | 16.80% | 1.1236e-08 |
+| `wd_d3f_02_poe_uncond` | R1: Prompt-Blind PoE (a=1.0, blr=5e-6) | 0.0% | 0.0% | 0.971 | 52/200 | +0.65 | +0.0310 | 0.5089 | 4.20% | 0.989922 |
+| `wd_d3f_03_lexical_sink` | R1: Local Lexical Sink | 100.0% | 100.0% | 1.000 | 1/200 | +3.37 | +0.3458 | 0.6850 | 14.00% | 6.68844e-13 |
+| `wd_d3f_04_cross_loss_sam` | R1: Cross-Loss SAM (rho=0.05) | 100.0% | 100.0% | 1.000 | 1/200 | +3.19 | +0.3204 | 0.6564 | 14.00% | 1.59863e-08 |
+| `wd_d3f_05_curv_adamw` | R1: Curv-AdamW (b=2.0, lr=1e-6) | 0.0% | 0.0% | 0.687 | 156/200 | -0.66 | +0.1981 | 0.4734 | 2.60% | 0.999998 |
+| `wd_d3f_06_head_sam` | R1: Output-Head SAM | 100.0% | 99.0% | 1.000 | 1/200 | +2.98 | +0.2556 | 0.6824 | 16.40% | 1.62364e-20 |
+| `wd_d3f_07_entropy_kl` | R1: Entropy-KL Anchor | 91.0% | 67.0% | 1.000 | 1/200 | +2.76 | +0.2507 | 0.5805 | 10.00% | 0.316534 |
+
+## 二、文本生成质量指标（Dolly-500 对齐 Excel Baseline）
+
+| 实验 (`exp_name`) | 方案说明 | `ROUGE-L (14B)` ↑ | `ROUGE-L (Human)` ↑ | `Seq-Rep-3` ↓ | `严重重复率` ↓ | `PPL (Llama-3-8B)` ↓ | `32B Judge Win-Rate` ↑ |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `clean_gad_control` | Baseline: Clean-GAD | — | — | — | — | — | *(Tier 2)* |
+| `kgw_delta3_warmup` | Baseline: KGW-Warmup (verl) | — | — | — | — | — | *(Tier 2)* |
+| `up_dipper_delta3_warmup` | Baseline: UP-DIPPER Warmup | — | — | — | — | — | *(Tier 2)* |
+| `tp_delta3_warmup` | Baseline: TP Warmup | — | — | — | — | — | *(Tier 2)* |
+| `wd_d3f_01_vanilla` | R1: Vanilla SFT (ctrl) | 0.3209 | 0.2194 | 10.24% | 9.40% | — | *(Tier 2)* |
+| `wd_d3f_02_poe_uncond` | R1: Prompt-Blind PoE (a=1.0, blr=5e-6) | 0.2437 | 0.1545 | 18.52% | 19.80% | — | *(Tier 2)* |
+| `wd_d3f_03_lexical_sink` | R1: Local Lexical Sink | 0.3070 | 0.2078 | 11.10% | 9.80% | — | *(Tier 2)* |
+| `wd_d3f_04_cross_loss_sam` | R1: Cross-Loss SAM (rho=0.05) | 0.3216 | 0.2263 | 11.56% | 11.80% | — | *(Tier 2)* |
+| `wd_d3f_05_curv_adamw` | R1: Curv-AdamW (b=2.0, lr=1e-6) | 0.2697 | 0.2009 | 9.75% | 9.20% | — | *(Tier 2)* |
+| `wd_d3f_06_head_sam` | R1: Output-Head SAM | 0.3188 | 0.2192 | 14.81% | 14.20% | — | *(Tier 2)* |
+| `wd_d3f_07_entropy_kl` | R1: Entropy-KL Anchor | 0.2887 | 0.2246 | 9.62% | 8.60% | — | *(Tier 2)* |
+
+## 三、模型通用能力与白盒盆地几何（下游 7 基准 + 3D 盆地图）
+
+| 实验 (`exp_name`) | `ARC-Easy` ↑ | `HellaSwag` ↑ | `PIQA` ↑ | `BoolQ` ↑ | `LAMBADA` ↑ | `SQuAD F1` ↑ | `MT-Bench` ↑ | `Basin center z / max` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `clean_gad_control` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `kgw_delta3_warmup` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `up_dipper_delta3_warmup` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `tp_delta3_warmup` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_01_vanilla` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_02_poe_uncond` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_03_lexical_sink` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_04_cross_loss_sam` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_05_curv_adamw` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_06_head_sam` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_d3f_07_entropy_kl` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |

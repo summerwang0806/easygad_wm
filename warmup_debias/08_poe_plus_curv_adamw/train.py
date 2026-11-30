@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""08_poe_plus_curv_adamw (D1): Combined Prompt-Blind PoE + Fisher Curvature-Damped AdamW.
+
+Combines our two Round-1 winners (both 0.0% WM-Basin TPR@5%FPR, watermark-agnostic,
+zero raw-text modification):
+  1. Logit-level debiasing (Prompt-Blind PoE with gentle alpha):
+       logits_train = logits_theta(y_t | x, y_<t) + poe_alpha * Delta_uncond(y_t | y_<t)
+  2. Optimizer-level second-order curvature damping (Curvature-Damped AdamW):
+       Delta_theta = -lr * m_hat / (sqrt(v_hat) + damp_beta * sqrt(F_spur_hat) + eps)
+
+After Warmup, Delta_uncond is discarded and only the clean student HF model is saved.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader
+from transformers import AutoModelForCausalLM
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from warmup_debias.common.data import WarmupSFTDataset, make_collate_fn
+from warmup_debias.common.train_utils import (
+    add_common_train_args,
+    build_cosine_lr,
+    compute_causal_ce_loss,
+    format_eta,
+    load_model_and_tokenizer,
+    resolve_base_model,
+    save_hf_checkpoint,
+    set_seed,
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_common_train_args(parser)
+    parser.add_argument("--bias-model-path", type=str, required=True, help="Prompt-blind bias HF model")
+    parser.add_argument("--poe-alpha", type=float, default=0.3, help="Gentle PoE weight on Delta_uncond")
+    parser.add_argument("--delta-clamp", type=float, default=8.0)
+    parser.add_argument("--damp-beta", type=float, default=1.5, help="Fisher curvature damping weight")
+    parser.add_argument("--beta1", type=float, default=0.9)
+    parser.add_argument("--beta2", type=float, default=0.999)
+    parser.add_argument("--adam-eps", type=float, default=1e-8)
+    args = parser.parse_args()
+
+    set_seed(args.seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model_path = resolve_base_model(args.model_path)
+
+    student, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, device)
+
+    print(f"[08_poe_curv] Loading frozen base & bias models on {device}...", flush=True)
+    base_ref = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
+    base_ref.eval()
+    for p in base_ref.parameters():
+        p.requires_grad_(False)
+
+    bias_model = AutoModelForCausalLM.from_pretrained(args.bias_model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
+    bias_model.eval()
+    for p in bias_model.parameters():
+        p.requires_grad_(False)
+
+    ds = WarmupSFTDataset(
+        args.train_file,
+        tokenizer,
+        max_prompt_len=args.max_prompt_len,
+        max_response_len=args.max_response_len,
+        max_samples=args.max_samples,
+    )
+    grad_accum = max(1, args.batch_size // args.micro_batch_size)
+    loader = DataLoader(
+        ds,
+        batch_size=args.micro_batch_size,
+        shuffle=True,
+        drop_last=True,
+        collate_fn=make_collate_fn(tokenizer.pad_token_id),
+        num_workers=2,
+        pin_memory=True,
+    )
+
+    total_steps = (len(loader) // grad_accum) * args.epochs
+    if args.max_steps is not None:
+        total_steps = min(total_steps, args.max_steps)
+    warmup_steps = int(total_steps * args.warmup_ratio)
+
+    params = [p for p in student.parameters() if p.requires_grad]
+    exp_avg = [torch.zeros_like(p, dtype=torch.float32) for p in params]
+    exp_avg_sq = [torch.zeros_like(p, dtype=torch.float32) for p in params]
+    fisher_spur = [torch.zeros_like(p, dtype=torch.float32) for p in params]
+
+    print(
+        f"[08_poe_curv] samples={len(ds)}, total_steps={total_steps}, lr={args.lr}, "
+        f"poe_alpha={args.poe_alpha}, damp_beta={args.damp_beta}",
+        flush=True,
+    )
+
+    student.train()
+    global_step = 0
+    t0 = time.time()
+
+    for epoch in range(args.epochs):
+        macro_batches: list[dict[str, torch.Tensor]] = []
+        for batch in loader:
+            macro_batches.append(batch)
+            if len(macro_batches) < grad_accum:
+                continue
+
+            # 1. Prompt-blind gradient g_spur -> update diagonal Fisher EMA
+            student.zero_grad(set_to_none=True)
+            spur_loss_val = 0.0
+            for mb in macro_batches:
+                u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
+                u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
+                u_lbl = mb["uncond_labels"].to(device, non_blocking=True)
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    loss_u = compute_causal_ce_loss(student(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
+                loss_u.backward()
+                spur_loss_val += float(loss_u.item())
+
+            with torch.no_grad():
+                for p, fs in zip(params, fisher_spur):
+                    if p.grad is not None:
+                        g_s = p.grad.detach().float()
+                        fs.mul_(args.beta2).addcmul_(g_s, g_s, value=1.0 - args.beta2)
+
+            # 2. Prompt-Blind PoE task loss gradient
+            student.zero_grad(set_to_none=True)
+            poe_loss_val = 0.0
+            for mb in macro_batches:
+                c_ids = mb["cond_input_ids"].to(device, non_blocking=True)
+                c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
+                c_lbl = mb["cond_labels"].to(device, non_blocking=True)
+                u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
+                u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
+                c_starts = mb["cond_resp_starts"].tolist()
+                u_starts = mb["uncond_resp_starts"].tolist()
+                r_lens = mb["resp_lens"].tolist()
+
+                with torch.no_grad():
+                    wm_u_logits = bias_model(input_ids=u_ids, attention_mask=u_mask).logits
+                    base_u_logits = base_ref(input_ids=u_ids, attention_mask=u_mask).logits
+
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits
+
+                sample_losses = []
+                for i in range(c_ids.size(0)):
+                    cs, us, rl = int(c_starts[i]), int(u_starts[i]), int(r_lens[i])
+                    if rl <= 0 or cs <= 0 or us <= 0:
+                        continue
+                    s_resp = stu_logits[i, cs - 1 : cs - 1 + rl, :]
+                    t_resp = c_lbl[i, cs : cs + rl]
+                    with torch.no_grad():
+                        wm_lp = F.log_softmax(wm_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                        base_lp = F.log_softmax(base_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                        delta = (wm_lp - base_lp).clamp(-args.delta_clamp, args.delta_clamp)
+                    poe_logits = s_resp.float() + args.poe_alpha * delta
+                    sample_losses.append(F.cross_entropy(poe_logits, t_resp, ignore_index=-100, reduction="mean"))
+
+                if sample_losses:
+                    loss_c = torch.stack(sample_losses).mean() / grad_accum
+                    loss_c.backward()
+                    poe_loss_val += float(loss_c.item())
+
+            torch.nn.utils.clip_grad_norm_(params, args.grad_clip)
+
+            global_step += 1
+            lr_now = build_cosine_lr(global_step - 1, total_steps, warmup_steps, args.lr, args.lr_schedule)
+            bc1 = 1.0 - args.beta1 ** global_step
+            bc2 = 1.0 - args.beta2 ** global_step
+
+            # 3. Curvature-damped AdamW update
+            with torch.no_grad():
+                for p, m, v, fs in zip(params, exp_avg, exp_avg_sq, fisher_spur):
+                    if p.grad is None:
+                        continue
+                    g = p.grad.detach().float()
+                    m.mul_(args.beta1).add_(g, alpha=1.0 - args.beta1)
+                    v.mul_(args.beta2).addcmul_(g, g, value=1.0 - args.beta2)
+                    m_hat = m / bc1
+                    v_hat = v / bc2
+                    fs_hat = fs / bc2
+                    denom = v_hat.sqrt() + args.damp_beta * fs_hat.sqrt() + args.adam_eps
+                    if args.weight_decay > 0:
+                        p.mul_(1.0 - lr_now * args.weight_decay)
+                    p.add_((-lr_now * (m_hat / denom)).to(dtype=p.dtype))
+
+            student.zero_grad(set_to_none=True)
+            macro_batches.clear()
+
+            if global_step % args.log_every == 0 or global_step == 1:
+                print(
+                    f"  [poe+curv] step {global_step}/{total_steps} | poe_loss={poe_loss_val:.4f} | "
+                    f"spur_loss={spur_loss_val:.4f} | lr={lr_now:.2e} | eta={format_eta(t0, global_step, total_steps)}",
+                    flush=True,
+                )
+            if global_step >= total_steps:
+                break
+        if global_step >= total_steps:
+            break
+
+    save_hf_checkpoint(
+        student,
+        tokenizer,
+        args.output_dir,
+        {
+            "method": "08_poe_plus_curv_adamw",
+            "model_path": model_path,
+            "bias_model_path": args.bias_model_path,
+            "poe_alpha": args.poe_alpha,
+            "damp_beta": args.damp_beta,
+            "train_file": args.train_file,
+            "steps": global_step,
+            "elapsed_sec": round(time.time() - t0, 2),
+            "args": vars(args),
+        },
+    )
+
+
+if __name__ == "__main__":
+    main()
