@@ -88,11 +88,11 @@ run_gpu0() {
 }
 
 # ==============================================================================
-# GPU 1 Queue (80GB, ~62GB free -> vLLM util 0.45): 04_cross_loss_sam -> 05_curvature_damped_adamw
+# GPU 1 Queue (80GB, ~46GB free -> vLLM util 0.30): 04_cross_loss_sam -> 05_curvature_damped_adamw
 # ==============================================================================
 run_gpu1() {
   local gpu=1
-  local util=0.45
+  local util=0.30
 
   # 4. Cross-Loss SAM
   local d4="${OUT_ROOT}/04_cross_loss_sam"
