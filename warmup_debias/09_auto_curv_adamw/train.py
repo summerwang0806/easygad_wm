@@ -133,6 +133,9 @@ def main() -> None:
                 loss_u.backward()
                 spur_loss_val += float(loss_u.item())
 
+            # Align gradient norm scale with g_task so v_hat and fs_hat are directly comparable
+            torch.nn.utils.clip_grad_norm_(params, args.grad_clip)
+
             with torch.no_grad():
                 for idx, (p, fs) in enumerate(zip(params, fisher_spur)):
                     if p.grad is not None:
