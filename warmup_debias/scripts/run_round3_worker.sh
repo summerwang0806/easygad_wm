@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Worker executed inside each independent tmux session (wm_r3_route1 / wm_r3_route2).
+# Worker executed inside each independent tmux session (wm_r3_gpu0 / wm_r3_gpu2 / wm_r3_gpu1).
 # Runs hyperparameter-free Route 1 (09_auto_curv_adamw) vs Route 2 (10_auto_dual_space)
 # using vanilla SFT default lr=1e-6 (0 new tuned hyperparameters!), then evaluates
 # Dolly quality + WM-Basin 100x450 and updates warmup_debias/MASTER_RESULTS.md.
 set -euo pipefail
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
-ROLE="${1:?Usage: run_round3_worker.sh [route1|route2] [gpu_id]}"
-GPU="${2:-2}"
+ROLE="${1:?Usage: run_round3_worker.sh [route1_core|route2_all|route1_sqrt] [gpu_id]}"
+GPU="${2:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_DIR}"
@@ -53,8 +53,8 @@ eval_and_update() {
   python warmup_debias/scripts/summarize_all.py || true
 }
 
-if [ "${ROLE}" = "route1" ]; then
-  UTIL="${VLLM_UTIL:-0.55}"
+if [ "${ROLE}" = "route1_core" ]; then
+  UTIL="${VLLM_UTIL:-0.65}"
 
   # 1. Route 1 Base: Auto-Wiener-Curv (0 new hyperparams, vanilla lr=1e-6)
   D1="${OUT_ROOT}/auto_wiener_curv"
@@ -65,28 +65,19 @@ if [ "${ROLE}" = "route1" ]; then
   fi
   eval_and_update ${GPU} ${UTIL} "wd_r3_auto_wiener_curv" "${D1}/hf_model" "${D1}/eval"
 
-  # 2. Route 1 Variant: Auto-Sqrt-Curv (0 new hyperparams, vanilla lr=1e-6)
-  D2="${OUT_ROOT}/auto_sqrt_curv"
+  # 2. Route 1 Full: Auto-Proj-Curv (1st-order ortho proj + 2nd-order Wiener curv, 0 new hyperparams)
+  D2="${OUT_ROOT}/auto_proj_curv"
   if [ ! -f "${D2}/hf_model/config.json" ]; then
-    echo "=== [GPU ${GPU}] Training wd_r3_auto_sqrt_curv ==="
-    CUDA_VISIBLE_DEVICES=${GPU} python warmup_debias/09_auto_curv_adamw/train.py \
-      --train-file "${TRAIN_FILE}" --output-dir "${D2}" --curv-mode sqrt --lr 1e-6
-  fi
-  eval_and_update ${GPU} ${UTIL} "wd_r3_auto_sqrt_curv" "${D2}/hf_model" "${D2}/eval"
-
-  # 3. Route 1 Full: Auto-Proj-Curv (1st-order ortho proj + 2nd-order Wiener curv, 0 new hyperparams)
-  D3="${OUT_ROOT}/auto_proj_curv"
-  if [ ! -f "${D3}/hf_model/config.json" ]; then
     echo "=== [GPU ${GPU}] Training wd_r3_auto_proj_curv ==="
     CUDA_VISIBLE_DEVICES=${GPU} python warmup_debias/09_auto_curv_adamw/train.py \
-      --train-file "${TRAIN_FILE}" --output-dir "${D3}" --curv-mode wiener --ortho-proj --lr 1e-6
+      --train-file "${TRAIN_FILE}" --output-dir "${D2}" --curv-mode wiener --ortho-proj --lr 1e-6
   fi
-  eval_and_update ${GPU} ${UTIL} "wd_r3_auto_proj_curv" "${D3}/hf_model" "${D3}/eval"
+  eval_and_update ${GPU} ${UTIL} "wd_r3_auto_proj_curv" "${D2}/hf_model" "${D2}/eval"
 
-  echo "=== [GPU ${GPU}] ROUND 3 ROUTE 1 QUEUE COMPLETE! ==="
+  echo "=== [GPU ${GPU}] ROUND 3 ROUTE 1 CORE QUEUE COMPLETE! ==="
 
-elif [ "${ROLE}" = "route2" ]; then
-  UTIL="${VLLM_UTIL:-0.35}"
+elif [ "${ROLE}" = "route2_all" ]; then
+  UTIL="${VLLM_UTIL:-0.65}"
 
   # 1. Route 2a: Uncertainty-Adaptive PoE + Auto-Wiener-Curv (0 new hyperparams, vanilla lr=1e-6)
   D1="${OUT_ROOT}/dual_adaptive_poe"
@@ -108,9 +99,24 @@ elif [ "${ROLE}" = "route2" ]; then
   fi
   eval_and_update ${GPU} ${UTIL} "wd_r3_dual_conf_reg" "${D2}/hf_model" "${D2}/eval"
 
-  echo "=== [GPU ${GPU}] ROUND 3 ROUTE 2 QUEUE COMPLETE! ==="
+  echo "=== [GPU ${GPU}] ROUND 3 ROUTE 2 ALL QUEUE COMPLETE! ==="
+
+elif [ "${ROLE}" = "route1_sqrt" ]; then
+  # GPU 1 (80GB card with ~42GB free) -> keep vLLM util conservative at 0.28
+  UTIL="${VLLM_UTIL:-0.28}"
+
+  # Route 1 Variant: Auto-Sqrt-Curv (0 new hyperparams, vanilla lr=1e-6)
+  D1="${OUT_ROOT}/auto_sqrt_curv"
+  if [ ! -f "${D1}/hf_model/config.json" ]; then
+    echo "=== [GPU ${GPU}] Training wd_r3_auto_sqrt_curv ==="
+    CUDA_VISIBLE_DEVICES=${GPU} python warmup_debias/09_auto_curv_adamw/train.py \
+      --train-file "${TRAIN_FILE}" --output-dir "${D1}" --curv-mode sqrt --lr 1e-6
+  fi
+  eval_and_update ${GPU} ${UTIL} "wd_r3_auto_sqrt_curv" "${D1}/hf_model" "${D1}/eval"
+
+  echo "=== [GPU ${GPU}] ROUND 3 ROUTE 1 SQRT QUEUE COMPLETE! ==="
 
 else
-  echo "Unknown role: ${ROLE} (expected route1 or route2)" >&2
+  echo "Unknown role: ${ROLE} (expected route1_core, route2_all, or route1_sqrt)" >&2
   exit 1
 fi

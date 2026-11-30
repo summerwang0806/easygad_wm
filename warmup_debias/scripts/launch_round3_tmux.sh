@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# ONE-COMMAND MULTI-TMUX LAUNCHER for Round 3 (Hyperparameter-Free Route 1 vs Route 2 Showdown).
-# Creates 2 independent detached tmux sessions so each GPU prints live to its own terminal:
-#   - wm_r3_route1 (default GPU 2) : Auto-Wiener-Curv -> Auto-Sqrt-Curv -> Auto-Proj-Curv (Route 1)
-#   - wm_r3_route2 (default GPU 1) : Dual-AdaptivePoE+Curv -> Dual-ConfReg+Curv (Route 2)
+# ONE-COMMAND 3-GPU MULTI-TMUX LAUNCHER for Round 3 (Hyperparameter-Free Route 1 vs Route 2 Showdown).
+# Splits 5 runs across 3 GPUs for maximum speed:
+#   - wm_r3_gpu0 (default GPU 0, 40GB free) : Auto-Wiener-Curv -> Auto-Proj-Curv (Route 1 Core)
+#   - wm_r3_gpu2 (default GPU 2, 40GB free) : Dual-AdaptivePoE+Curv -> Dual-ConfReg+Curv (Route 2 Full)
+#   - wm_r3_gpu1 (default GPU 1, 42GB free) : Auto-Sqrt-Curv (Route 1 Sqrt Variant)
 #
 # Optional GPU override:
-#   GPU_ROUTE1=0 GPU_ROUTE2=1 bash warmup_debias/scripts/launch_round3_tmux.sh
+#   GPU_A=0 GPU_B=2 GPU_C=1 bash warmup_debias/scripts/launch_round3_tmux.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-GPU_ROUTE1="${GPU_ROUTE1:-2}"
-GPU_ROUTE2="${GPU_ROUTE2:-1}"
+GPU_A="${GPU_A:-0}"
+GPU_B="${GPU_B:-2}"
+GPU_C="${GPU_C:-1}"
 
 launch_session() {
   local name="$1"
@@ -27,11 +29,13 @@ launch_session() {
   echo "[Launched] tmux session '${name}' (role=${role}, gpu=${gpu_id})"
 }
 
-launch_session "wm_r3_route1" "route1" "${GPU_ROUTE1}"
-launch_session "wm_r3_route2" "route2" "${GPU_ROUTE2}"
+launch_session "wm_r3_gpu0" "route1_core" "${GPU_A}"
+launch_session "wm_r3_gpu2" "route2_all"  "${GPU_B}"
+launch_session "wm_r3_gpu1" "route1_sqrt" "${GPU_C}"
 
 echo ""
-echo "All Round 3 GPU jobs submitted!"
-echo "  Watch Route 1 (GPU ${GPU_ROUTE1}) live: tmux attach -t wm_r3_route1"
-echo "  Watch Route 2 (GPU ${GPU_ROUTE2}) live: tmux attach -t wm_r3_route2"
-echo "  Check auto-updated 3-category report anytime: cat warmup_debias/MASTER_RESULTS.md"
+echo "All Round 3 3-GPU jobs submitted!"
+echo "  Watch GPU ${GPU_A} (Route 1 Core) : tmux attach -t wm_r3_gpu0"
+echo "  Watch GPU ${GPU_B} (Route 2 All)  : tmux attach -t wm_r3_gpu2"
+echo "  Watch GPU ${GPU_C} (Route 1 Sqrt) : tmux attach -t wm_r3_gpu1"
+echo "  Check auto-updated report anytime : cat warmup_debias/MASTER_RESULTS.md"
