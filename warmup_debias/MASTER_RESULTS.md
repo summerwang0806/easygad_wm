@@ -23,10 +23,13 @@
 | `wd_r2_poe_blr1e6_a07` | R2: PoE (a=0.7, blr=1e-6) | 43.0% | 11.0% | 0.999 | 10/200 | +1.65 | +0.1858 | 0.5800 | 7.20% | 0.926481 |
 | `wd_r2_poe03_curv_b15_lr25e6` | R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6) | 0.0% | 0.0% | 0.954 | 69/200 | +0.47 | +0.1590 | 0.4687 | 3.80% | 1 |
 | `wd_r3_auto_wiener_curv` | R3: Auto-Wiener-Curv (0-hp, lr=1e-6) | 100.0% | 100.0% | 1.000 | 1/200 | +3.40 | +0.3406 | 0.7040 | 20.40% | 8.30435e-06 |
-| `wd_r3_auto_sqrt_curv` | R3: Auto-Sqrt-Curv (0-hp, lr=1e-6) | 100.0% | 100.0% | 1.000 | 1/200 | +3.40 | +0.3399 | — | — | — |
+| `wd_r3_auto_sqrt_curv` | R3: Auto-Sqrt-Curv (0-hp, lr=1e-6) | 100.0% | 100.0% | 1.000 | 1/200 | +3.40 | +0.3399 | 0.6754 | 18.00% | 7.90393e-13 |
 | `wd_r3_auto_proj_curv` | R3: Auto-Proj-Curv (Route1 Full, 0-hp) | 100.0% | 100.0% | 1.000 | 1/200 | +3.45 | +0.3396 | 0.7144 | 25.00% | 8.61066e-18 |
-| `wd_r3_dual_adaptive_poe` | R3: Dual AdaptivePoE+Curv (Route2a, 0-hp) | 13.0% | 0.0% | 0.994 | 20/200 | +1.23 | +0.1664 | — | — | — |
-| `wd_r3_dual_conf_reg` | R3: Dual ConfReg+Curv (Route2b, 0-hp) | — | — | — | — | — | — | 0.5171 | 5.00% | 0.848507 |
+| `wd_r3_dual_adaptive_poe` | R3: Dual AdaptivePoE+Curv (Route2a, 0-hp) | 13.0% | 0.0% | 0.994 | 20/200 | +1.23 | +0.1664 | 0.5503 | 7.20% | 0.722415 |
+| `wd_r3_dual_conf_reg` | R3: Dual ConfReg+Curv (Route2b, 0-hp) | 2.0% | 0.0% | 0.955 | 47/200 | +0.67 | +0.0273 | 0.5171 | 5.00% | 0.848507 |
+| `wd_r3_abl_pure_conf_reg` | R3-Abl: Pure ConfReg (no Curv) | 4.0% | 0.0% | 0.951 | 45/200 | +0.72 | +0.0235 | 0.5085 | 5.40% | 1 |
+| `wd_r3_abl_no_bias_gate` | R3-Abl: Only u_t Soften (no Bias Gate) | 11.0% | 1.0% | 0.980 | 23/200 | +1.16 | +0.0436 | 0.5144 | 4.40% | 0.99676 |
+| `wd_r3_abl_no_u_gate` | R3-Abl: Hard Bias Gate (no u_t Gate) | 0.0% | 0.0% | 0.401 | 187/200 | -1.49 | +0.0048 | 0.4947 | 3.80% | 1 |
 
 ## 二、文本生成质量指标（Dolly-500 对齐 Excel Baseline）
 
@@ -49,10 +52,13 @@
 | `wd_r2_poe_blr1e6_a07` | R2: PoE (a=0.7, blr=1e-6) | 0.2954 | 0.1995 | 12.38% | 12.40% | 2.20 | *(Tier 2)* |
 | `wd_r2_poe03_curv_b15_lr25e6` | R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6) | 0.2831 | 0.2162 | 11.13% | 10.60% | 2.21 | *(Tier 2)* |
 | `wd_r3_auto_wiener_curv` | R3: Auto-Wiener-Curv (0-hp, lr=1e-6) | 0.3211 | 0.2183 | 10.78% | 10.20% | 2.45 | *(Tier 2)* |
-| `wd_r3_auto_sqrt_curv` | R3: Auto-Sqrt-Curv (0-hp, lr=1e-6) | — | — | — | — | — | *(Tier 2)* |
+| `wd_r3_auto_sqrt_curv` | R3: Auto-Sqrt-Curv (0-hp, lr=1e-6) | 0.3197 | 0.2204 | 11.33% | 10.00% | 2.41 | *(Tier 2)* |
 | `wd_r3_auto_proj_curv` | R3: Auto-Proj-Curv (Route1 Full, 0-hp) | 0.3224 | 0.2196 | 10.56% | 10.00% | 2.55 | *(Tier 2)* |
-| `wd_r3_dual_adaptive_poe` | R3: Dual AdaptivePoE+Curv (Route2a, 0-hp) | — | — | — | — | — | *(Tier 2)* |
+| `wd_r3_dual_adaptive_poe` | R3: Dual AdaptivePoE+Curv (Route2a, 0-hp) | 0.2940 | 0.2018 | 11.87% | 9.80% | 2.18 | *(Tier 2)* |
 | `wd_r3_dual_conf_reg` | R3: Dual ConfReg+Curv (Route2b, 0-hp) | 0.2639 | 0.2294 | 11.68% | 11.40% | 1.69 | *(Tier 2)* |
+| `wd_r3_abl_pure_conf_reg` | R3-Abl: Pure ConfReg (no Curv) | 0.2628 | 0.2307 | 12.25% | 13.60% | 1.63 | *(Tier 2)* |
+| `wd_r3_abl_no_bias_gate` | R3-Abl: Only u_t Soften (no Bias Gate) | 0.2635 | 0.2282 | 10.93% | 10.40% | 1.71 | *(Tier 2)* |
+| `wd_r3_abl_no_u_gate` | R3-Abl: Hard Bias Gate (no u_t Gate) | 0.2419 | 0.2124 | 15.17% | 16.20% | 1.58 | *(Tier 2)* |
 
 ## 三、模型通用能力与白盒盆地几何（下游 7 基准 + 3D 盆地图）
 
@@ -79,3 +85,6 @@
 | `wd_r3_auto_proj_curv` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
 | `wd_r3_dual_adaptive_poe` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
 | `wd_r3_dual_conf_reg` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_abl_pure_conf_reg` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_abl_no_bias_gate` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_abl_no_u_gate` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
