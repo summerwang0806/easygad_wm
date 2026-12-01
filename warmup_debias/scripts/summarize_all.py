@@ -44,6 +44,10 @@ ALL_EXPERIMENTS: list[tuple[str, str, str | None]] = [
     ("wd_r3_auto_proj_curv", "R3: Auto-Proj-Curv (Route1 Full, 0-hp)", "checkpoints/warmup_debias_round3/auto_proj_curv/eval"),
     ("wd_r3_dual_adaptive_poe", "R3: Dual AdaptivePoE+Curv (Route2a, 0-hp)", "checkpoints/warmup_debias_round3/dual_adaptive_poe/eval"),
     ("wd_r3_dual_conf_reg", "R3: Dual ConfReg+Curv (Route2b, 0-hp)", "checkpoints/warmup_debias_round3/dual_conf_reg/eval"),
+    # Round 3 ConfReg Ablations (all 0-hp, vanilla AdamW, lr=1e-6)
+    ("wd_r3_abl_pure_conf_reg", "R3-Abl: Pure ConfReg (no Curv)", "checkpoints/warmup_debias_round3_ablation/pure_conf_reg/eval"),
+    ("wd_r3_abl_no_bias_gate", "R3-Abl: Only u_t Soften (no Bias Gate)", "checkpoints/warmup_debias_round3_ablation/no_bias_gate/eval"),
+    ("wd_r3_abl_no_u_gate", "R3-Abl: Hard Bias Gate (no u_t Gate)", "checkpoints/warmup_debias_round3_ablation/no_u_gate/eval"),
 ]
 
 

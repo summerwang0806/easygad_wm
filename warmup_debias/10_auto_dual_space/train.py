@@ -60,7 +60,7 @@ from warmup_debias.common.train_utils import (
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_train_args(parser)
-    parser.add_argument("--bias-model-path", type=str, required=True, help="Prompt-blind bias HF model")
+    parser.add_argument("--bias-model-path", type=str, default=None, help="Prompt-blind bias HF model (optional when --no-bias-gate)")
     parser.add_argument(
         "--dist-mode",
         choices=["adaptive_poe", "conf_reg"],
@@ -69,9 +69,19 @@ def main() -> None:
     )
     parser.add_argument(
         "--curv-mode",
-        choices=["wiener", "sqrt"],
+        choices=["wiener", "sqrt", "none"],
         default="wiener",
-        help="Downstream parameter-free curvature gate",
+        help="Downstream parameter-free curvature gate (use 'none' for vanilla AdamW ablation)",
+    )
+    parser.add_argument(
+        "--no-bias-gate",
+        action="store_true",
+        help="Ablation for conf_reg: remove I[Delta_uncond > 0] gate (use w_soft = u_t on all tokens)",
+    )
+    parser.add_argument(
+        "--no-u-gate",
+        action="store_true",
+        help="Ablation for conf_reg: remove u_t uncertainty gate (use hard w_soft = I[Delta_uncond > 0])",
     )
     parser.add_argument(
         "--ortho-proj",
@@ -90,16 +100,24 @@ def main() -> None:
 
     student, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, device)
 
-    print(f"[10_auto_dual_space] Loading frozen base & bias models on {device}...", flush=True)
+    need_bias_model = not (args.dist_mode == "conf_reg" and args.no_bias_gate)
+    if need_bias_model and not args.bias_model_path:
+        parser.error("--bias-model-path is required unless --dist-mode conf_reg --no-bias-gate is set.")
+
+    need_spur_grad = (args.curv_mode != "none") or args.ortho_proj
+
+    print(f"[10_auto_dual_space] Loading frozen base{' & bias' if need_bias_model else ''} model(s) on {device}...", flush=True)
     base_ref = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
     base_ref.eval()
     for p in base_ref.parameters():
         p.requires_grad_(False)
 
-    bias_model = AutoModelForCausalLM.from_pretrained(args.bias_model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
-    bias_model.eval()
-    for p in bias_model.parameters():
-        p.requires_grad_(False)
+    bias_model = None
+    if need_bias_model:
+        bias_model = AutoModelForCausalLM.from_pretrained(args.bias_model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
+        bias_model.eval()
+        for p in bias_model.parameters():
+            p.requires_grad_(False)
 
     ds = WarmupSFTDataset(
         args.train_file,
@@ -127,13 +145,19 @@ def main() -> None:
     params = [p for p in student.parameters() if p.requires_grad]
     exp_avg = [torch.zeros_like(p, dtype=torch.float32) for p in params]
     exp_avg_sq = [torch.zeros_like(p, dtype=torch.float32) for p in params]
-    fisher_spur = [torch.zeros_like(p, dtype=torch.float32) for p in params]
+    fisher_spur = [torch.zeros_like(p, dtype=torch.float32) for p in params] if need_spur_grad else []
     spur_grads_buf: list[torch.Tensor | None] = [None] * len(params)
 
-    tag = f"dual_{args.dist_mode}_{args.curv_mode}{'_proj' if args.ortho_proj else ''}"
+    abl_suffix = ""
+    if args.no_bias_gate:
+        abl_suffix += "_nobias"
+    if args.no_u_gate:
+        abl_suffix += "_nou"
+    tag = f"dual_{args.dist_mode}_{args.curv_mode}{'_proj' if args.ortho_proj else ''}{abl_suffix}"
     print(
         f"[10_auto_dual_space:{tag}] samples={len(ds)}, total_steps={total_steps}, "
-        f"lr={args.lr}, dist_mode={args.dist_mode}, curv_mode={args.curv_mode}, ortho_proj={args.ortho_proj}",
+        f"lr={args.lr}, dist_mode={args.dist_mode}, curv_mode={args.curv_mode}, "
+        f"no_bias_gate={args.no_bias_gate}, no_u_gate={args.no_u_gate}, ortho_proj={args.ortho_proj}",
         flush=True,
     )
 
@@ -148,30 +172,31 @@ def main() -> None:
             if len(macro_batches) < grad_accum:
                 continue
 
-            # 1. Prompt-blind gradient g_spur -> update diagonal Fisher EMA
-            student.zero_grad(set_to_none=True)
+            # 1. Optional prompt-blind gradient g_spur -> update diagonal Fisher EMA
             spur_loss_val = 0.0
-            for mb in macro_batches:
-                u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
-                u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
-                u_lbl = mb["uncond_labels"].to(device, non_blocking=True)
-                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                    loss_u = compute_causal_ce_loss(student(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
-                loss_u.backward()
-                spur_loss_val += float(loss_u.item())
+            if need_spur_grad:
+                student.zero_grad(set_to_none=True)
+                for mb in macro_batches:
+                    u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
+                    u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
+                    u_lbl = mb["uncond_labels"].to(device, non_blocking=True)
+                    with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                        loss_u = compute_causal_ce_loss(student(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
+                    loss_u.backward()
+                    spur_loss_val += float(loss_u.item())
 
-            # Align gradient norm scale with g_task so v_hat and fs_hat are directly comparable
-            torch.nn.utils.clip_grad_norm_(params, args.grad_clip)
+                # Align gradient norm scale with g_task so v_hat and fs_hat are directly comparable
+                torch.nn.utils.clip_grad_norm_(params, args.grad_clip)
 
-            with torch.no_grad():
-                for idx, (p, fs) in enumerate(zip(params, fisher_spur)):
-                    if p.grad is not None:
-                        g_s = p.grad.detach().float()
-                        fs.mul_(args.beta2).addcmul_(g_s, g_s, value=1.0 - args.beta2)
-                        if args.ortho_proj:
-                            spur_grads_buf[idx] = g_s.to(dtype=torch.bfloat16)
-                    elif args.ortho_proj:
-                        spur_grads_buf[idx] = None
+                with torch.no_grad():
+                    for idx, (p, fs) in enumerate(zip(params, fisher_spur)):
+                        if p.grad is not None:
+                            g_s = p.grad.detach().float()
+                            fs.mul_(args.beta2).addcmul_(g_s, g_s, value=1.0 - args.beta2)
+                            if args.ortho_proj:
+                                spur_grads_buf[idx] = g_s.to(dtype=torch.bfloat16)
+                        elif args.ortho_proj:
+                            spur_grads_buf[idx] = None
 
             # 2. Upstream Uncertainty-Adaptive Distribution Debiasing Loss
             student.zero_grad(set_to_none=True)
@@ -190,9 +215,13 @@ def main() -> None:
                 r_lens = mb["resp_lens"].tolist()
 
                 with torch.no_grad():
-                    wm_u_logits = bias_model(input_ids=u_ids, attention_mask=u_mask).logits
-                    base_u_logits = base_ref(input_ids=u_ids, attention_mask=u_mask).logits
                     base_c_logits = base_ref(input_ids=c_ids, attention_mask=c_mask).logits
+                    if need_bias_model:
+                        wm_u_logits = bias_model(input_ids=u_ids, attention_mask=u_mask).logits
+                        base_u_logits = base_ref(input_ids=u_ids, attention_mask=u_mask).logits
+                    else:
+                        wm_u_logits = None
+                        base_u_logits = None
 
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits
@@ -200,7 +229,7 @@ def main() -> None:
                 sample_losses = []
                 for i in range(c_ids.size(0)):
                     cs, us, rl = int(c_starts[i]), int(u_starts[i]), int(r_lens[i])
-                    if rl <= 0 or cs <= 0 or us <= 0:
+                    if rl <= 0 or cs <= 0 or (need_bias_model and us <= 0):
                         continue
                     s_resp = stu_logits[i, cs - 1 : cs - 1 + rl, :].float()
                     t_resp = c_lbl[i, cs : cs + rl]
@@ -209,9 +238,12 @@ def main() -> None:
                         continue
 
                     with torch.no_grad():
-                        wm_lp = F.log_softmax(wm_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
-                        base_u_lp = F.log_softmax(base_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
-                        delta = (wm_lp - base_u_lp).clamp(-args.delta_clamp, args.delta_clamp)
+                        if need_bias_model:
+                            wm_lp = F.log_softmax(wm_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                            base_u_lp = F.log_softmax(base_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                            delta = (wm_lp - base_u_lp).clamp(-args.delta_clamp, args.delta_clamp)
+                        else:
+                            delta = None
 
                         base_c_probs = F.softmax(base_c_logits[i, cs - 1 : cs - 1 + rl, :].float(), dim=-1)
                         safe_t = t_resp.clamp(min=0)
@@ -226,11 +258,17 @@ def main() -> None:
                         poe_logits = s_resp + u_t.unsqueeze(-1) * delta
                         sample_losses.append(F.cross_entropy(poe_logits, t_resp, ignore_index=-100, reduction="mean"))
                     else:
-                        # Utama-style Confidence Regularization at watermark-boosted tokens (delta(y_t) > 0)
+                        # Utama-style Confidence Regularization with modular ablation gates
                         with torch.no_grad():
-                            delta_target = delta.gather(dim=-1, index=safe_t.unsqueeze(-1)).squeeze(-1)
-                            is_wm_boosted = (delta_target > 0.0).float()
-                            w_soft = u_t * is_wm_boosted  # in [0, 1]
+                            if args.no_bias_gate:
+                                is_wm_boosted = torch.ones_like(u_t)
+                            else:
+                                delta_target = delta.gather(dim=-1, index=safe_t.unsqueeze(-1)).squeeze(-1)
+                                is_wm_boosted = (delta_target > 0.0).float()
+                            if args.no_u_gate:
+                                w_soft = is_wm_boosted
+                            else:
+                                w_soft = u_t * is_wm_boosted  # in [0, 1]
                         stu_log_probs = F.log_softmax(s_resp, dim=-1)
                         nll_hard = -stu_log_probs.gather(dim=-1, index=safe_t.unsqueeze(-1)).squeeze(-1)
                         ce_base = -(base_c_probs * stu_log_probs).sum(dim=-1)
@@ -265,46 +303,61 @@ def main() -> None:
             bc1 = 1.0 - args.beta1 ** global_step
             bc2 = 1.0 - args.beta2 ** global_step
 
-            # 3. Downstream Budget-Preserving Parameter-Free Curvature Reweighting
-            w_sum = 0.0
-            w_numel = 0
+            # 3. Downstream Optimizer Step (Vanilla AdamW when curv_mode == 'none', else Budget-Preserving Curvature)
+            global_mean_w = 1.0
             with torch.no_grad():
-                for p, m, v, fs in zip(params, exp_avg, exp_avg_sq, fisher_spur):
-                    if p.grad is None:
-                        continue
-                    g = p.grad.detach().float()
-                    m.mul_(args.beta1).add_(g, alpha=1.0 - args.beta1)
-                    v.mul_(args.beta2).addcmul_(g, g, value=1.0 - args.beta2)
+                if args.curv_mode == "none":
+                    for p, m, v in zip(params, exp_avg, exp_avg_sq):
+                        if p.grad is None:
+                            continue
+                        g = p.grad.detach().float()
+                        m.mul_(args.beta1).add_(g, alpha=1.0 - args.beta1)
+                        v.mul_(args.beta2).addcmul_(g, g, value=1.0 - args.beta2)
+                        m_hat = m / bc1
+                        v_hat = v / bc2
+                        step_update = m_hat / (v_hat.sqrt() + args.adam_eps)
+                        if args.weight_decay > 0:
+                            p.mul_(1.0 - lr_now * args.weight_decay)
+                        p.add_((-lr_now * step_update).to(dtype=p.dtype))
+                else:
+                    w_sum = 0.0
+                    w_numel = 0
+                    for p, m, v, fs in zip(params, exp_avg, exp_avg_sq, fisher_spur):
+                        if p.grad is None:
+                            continue
+                        g = p.grad.detach().float()
+                        m.mul_(args.beta1).add_(g, alpha=1.0 - args.beta1)
+                        v.mul_(args.beta2).addcmul_(g, g, value=1.0 - args.beta2)
 
-                    v_hat = v / bc2
-                    fs_hat = fs / bc2
-                    if args.curv_mode == "wiener":
-                        w = v_hat / (v_hat + fs_hat + 1e-12)
-                    else:
+                        v_hat = v / bc2
+                        fs_hat = fs / bc2
+                        if args.curv_mode == "wiener":
+                            w = v_hat / (v_hat + fs_hat + 1e-12)
+                        else:
+                            v_sqrt = v_hat.sqrt()
+                            w = v_sqrt / (v_sqrt + fs_hat.sqrt() + 1e-12)
+                        w_sum += float(w.sum().item())
+                        w_numel += w.numel()
+
+                    global_mean_w = (w_sum / max(1, w_numel)) + 1e-12
+
+                    for p, m, v, fs in zip(params, exp_avg, exp_avg_sq, fisher_spur):
+                        if p.grad is None:
+                            continue
+                        m_hat = m / bc1
+                        v_hat = v / bc2
+                        fs_hat = fs / bc2
                         v_sqrt = v_hat.sqrt()
-                        w = v_sqrt / (v_sqrt + fs_hat.sqrt() + 1e-12)
-                    w_sum += float(w.sum().item())
-                    w_numel += w.numel()
+                        if args.curv_mode == "wiener":
+                            w = v_hat / (v_hat + fs_hat + 1e-12)
+                        else:
+                            w = v_sqrt / (v_sqrt + fs_hat.sqrt() + 1e-12)
+                        w_norm = w / global_mean_w
 
-                global_mean_w = (w_sum / max(1, w_numel)) + 1e-12
-
-                for p, m, v, fs in zip(params, exp_avg, exp_avg_sq, fisher_spur):
-                    if p.grad is None:
-                        continue
-                    m_hat = m / bc1
-                    v_hat = v / bc2
-                    fs_hat = fs / bc2
-                    v_sqrt = v_hat.sqrt()
-                    if args.curv_mode == "wiener":
-                        w = v_hat / (v_hat + fs_hat + 1e-12)
-                    else:
-                        w = v_sqrt / (v_sqrt + fs_hat.sqrt() + 1e-12)
-                    w_norm = w / global_mean_w
-
-                    step_update = w_norm * (m_hat / (v_sqrt + args.adam_eps))
-                    if args.weight_decay > 0:
-                        p.mul_(1.0 - lr_now * args.weight_decay)
-                    p.add_((-lr_now * step_update).to(dtype=p.dtype))
+                        step_update = w_norm * (m_hat / (v_sqrt + args.adam_eps))
+                        if args.weight_decay > 0:
+                            p.mul_(1.0 - lr_now * args.weight_decay)
+                        p.add_((-lr_now * step_update).to(dtype=p.dtype))
 
             student.zero_grad(set_to_none=True)
             macro_batches.clear()
