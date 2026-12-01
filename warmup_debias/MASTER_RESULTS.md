@@ -22,6 +22,11 @@
 | `wd_r2_poe_a04` | R2: PoE (a=0.4, blr=5e-6) | 98.0% | 89.0% | 1.000 | 1/200 | +2.76 | +0.2910 | — | — | — |
 | `wd_r2_poe_blr1e6_a07` | R2: PoE (a=0.7, blr=1e-6) | 43.0% | 11.0% | 0.999 | 10/200 | +1.65 | +0.1858 | 0.5800 | 7.20% | 0.926481 |
 | `wd_r2_poe03_curv_b15_lr25e6` | R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6) | 0.0% | 0.0% | 0.954 | 69/200 | +0.47 | +0.1590 | 0.4687 | 3.80% | 1 |
+| `wd_r3_auto_wiener_curv` | R3: Auto-Wiener-Curv (0-hp, lr=1e-6) | 100.0% | 100.0% | 1.000 | 1/200 | +3.40 | +0.3406 | 0.7040 | 20.40% | 8.30435e-06 |
+| `wd_r3_auto_sqrt_curv` | R3: Auto-Sqrt-Curv (0-hp, lr=1e-6) | 100.0% | 100.0% | 1.000 | 1/200 | +3.40 | +0.3399 | — | — | — |
+| `wd_r3_auto_proj_curv` | R3: Auto-Proj-Curv (Route1 Full, 0-hp) | 100.0% | 100.0% | 1.000 | 1/200 | +3.45 | +0.3396 | 0.7144 | 25.00% | 8.61066e-18 |
+| `wd_r3_dual_adaptive_poe` | R3: Dual AdaptivePoE+Curv (Route2a, 0-hp) | 13.0% | 0.0% | 0.994 | 20/200 | +1.23 | +0.1664 | — | — | — |
+| `wd_r3_dual_conf_reg` | R3: Dual ConfReg+Curv (Route2b, 0-hp) | — | — | — | — | — | — | 0.5171 | 5.00% | 0.848507 |
 
 ## 二、文本生成质量指标（Dolly-500 对齐 Excel Baseline）
 
@@ -43,6 +48,11 @@
 | `wd_r2_poe_a04` | R2: PoE (a=0.4, blr=5e-6) | — | — | — | — | — | *(Tier 2)* |
 | `wd_r2_poe_blr1e6_a07` | R2: PoE (a=0.7, blr=1e-6) | 0.2954 | 0.1995 | 12.38% | 12.40% | 2.20 | *(Tier 2)* |
 | `wd_r2_poe03_curv_b15_lr25e6` | R2: Combo PoE(0.3)+Curv(1.5, 2.5e-6) | 0.2831 | 0.2162 | 11.13% | 10.60% | 2.21 | *(Tier 2)* |
+| `wd_r3_auto_wiener_curv` | R3: Auto-Wiener-Curv (0-hp, lr=1e-6) | 0.3211 | 0.2183 | 10.78% | 10.20% | 2.45 | *(Tier 2)* |
+| `wd_r3_auto_sqrt_curv` | R3: Auto-Sqrt-Curv (0-hp, lr=1e-6) | — | — | — | — | — | *(Tier 2)* |
+| `wd_r3_auto_proj_curv` | R3: Auto-Proj-Curv (Route1 Full, 0-hp) | 0.3224 | 0.2196 | 10.56% | 10.00% | 2.55 | *(Tier 2)* |
+| `wd_r3_dual_adaptive_poe` | R3: Dual AdaptivePoE+Curv (Route2a, 0-hp) | — | — | — | — | — | *(Tier 2)* |
+| `wd_r3_dual_conf_reg` | R3: Dual ConfReg+Curv (Route2b, 0-hp) | 0.2639 | 0.2294 | 11.68% | 11.40% | 1.69 | *(Tier 2)* |
 
 ## 三、模型通用能力与白盒盆地几何（下游 7 基准 + 3D 盆地图）
 
@@ -64,3 +74,8 @@
 | `wd_r2_poe_a04` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
 | `wd_r2_poe_blr1e6_a07` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
 | `wd_r2_poe03_curv_b15_lr25e6` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_auto_wiener_curv` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_auto_sqrt_curv` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_auto_proj_curv` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_dual_adaptive_poe` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
+| `wd_r3_dual_conf_reg` | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* | *(Tier 2)* |
