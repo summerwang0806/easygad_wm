@@ -170,6 +170,37 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
         "wn_rules": "wn/acl_rules_tp_gad_Qwen2.5-0.5B_gamma0.5_delta6_fp32.json",
         "wn_strength": 4.0,
     },
+    # Warmup Debiasing (delta=3, fp32 master weights) — Vanilla vs Dual ConfReg & Ablations
+    "wd_d3f_01_vanilla": {
+        "path": str(ROOT / "checkpoints/warmup_debias_delta3_fp32/01_vanilla_sft_ctrl/hf_model"),
+        "group": "warmup_debias",
+        "label": "Vanilla SFT (δ=3)",
+    },
+    "wd_r3_dual_conf_reg": {
+        "path": str(ROOT / "checkpoints/warmup_debias_round3/dual_conf_reg/hf_model"),
+        "group": "warmup_debias",
+        "label": "Dual ConfReg+Curv (Ours)",
+    },
+    "wd_r3_abl_pure_conf_reg": {
+        "path": str(ROOT / "checkpoints/warmup_debias_round3_ablation/pure_conf_reg/hf_model"),
+        "group": "warmup_debias",
+        "label": "Abl: Pure ConfReg (no Curv)",
+    },
+    "wd_r3_abl_no_bias_gate": {
+        "path": str(ROOT / "checkpoints/warmup_debias_round3_ablation/no_bias_gate/hf_model"),
+        "group": "warmup_debias",
+        "label": "Abl: No Bias Gate (u_t only)",
+    },
+    "wd_r3_abl_no_u_gate": {
+        "path": str(ROOT / "checkpoints/warmup_debias_round3_ablation/no_u_gate/hf_model"),
+        "group": "warmup_debias",
+        "label": "Abl: Hard Bias Gate (no u_t)",
+    },
+    "wd_r3_dual_adaptive_poe": {
+        "path": str(ROOT / "checkpoints/warmup_debias_round3/dual_adaptive_poe/hf_model"),
+        "group": "warmup_debias",
+        "label": "Dual AdaptivePoE+Curv",
+    },
 }
 
 
@@ -1209,13 +1240,24 @@ def main() -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     if args.models == ["ALL"]:
-        target_models = [k for k, v in DEFAULT_MODELS.items() if v["group"] != "gad_switch" and not k.startswith("wn_")]
+        target_models = [k for k, v in DEFAULT_MODELS.items() if v["group"] not in ("gad_switch", "warmup_debias") and not k.startswith("wn_")]
     elif args.models == ["GAD_SWITCH"]:
         target_models = [
             "kgwwarmup_cleangad_warmup",
             "kgwwarmup_cleangad_gad",
             "cleanwarmup_kgwgad_warmup",
             "cleanwarmup_kgwgad_gad",
+            "clean_gad_control",
+            "base_qwen25_05b",
+        ]
+    elif args.models == ["WARMUP_DEBIAS"]:
+        target_models = [
+            "wd_d3f_01_vanilla",
+            "wd_r3_dual_conf_reg",
+            "wd_r3_abl_pure_conf_reg",
+            "wd_r3_abl_no_bias_gate",
+            "wd_r3_abl_no_u_gate",
+            "wd_r3_dual_adaptive_poe",
             "clean_gad_control",
             "base_qwen25_05b",
         ]
@@ -1227,8 +1269,9 @@ def main() -> None:
 
     # Determine which groups are needed
     need_gad_switch = any(DEFAULT_MODELS[m]["group"] == "gad_switch" for m in target_models)
+    need_warmup_debias = any(DEFAULT_MODELS[m]["group"] == "warmup_debias" for m in target_models)
     need_delta6 = any(DEFAULT_MODELS[m]["group"] == "delta6" for m in target_models) or (
-        not need_gad_switch and any(DEFAULT_MODELS[m]["group"] == "control" for m in target_models)
+        not need_gad_switch and not need_warmup_debias and any(DEFAULT_MODELS[m]["group"] == "control" for m in target_models)
     )
     need_delta3 = any(DEFAULT_MODELS[m]["group"] == "delta3" for m in target_models)
     groups_to_run: list[tuple[str, str, list[str]]] = []
@@ -1269,6 +1312,18 @@ def main() -> None:
             "base_qwen25_05b",
         ]
         groups_to_run.append(("gad_switch", "kgwwarmup_cleangad_warmup", [m for m in gs_members if m in target_models]))
+    if need_warmup_debias:
+        wd_members = [
+            "wd_d3f_01_vanilla",
+            "wd_r3_dual_conf_reg",
+            "wd_r3_abl_pure_conf_reg",
+            "wd_r3_abl_no_bias_gate",
+            "wd_r3_abl_no_u_gate",
+            "wd_r3_dual_adaptive_poe",
+            "clean_gad_control",
+            "base_qwen25_05b",
+        ]
+        groups_to_run.append(("warmup_debias", "wd_d3f_01_vanilla", [m for m in wd_members if m in target_models]))
 
     summary_json_path = out_dir / "basin_geometry_summary.json"
     summary: dict[str, Any] = {"groups": {}, "models": {}}
