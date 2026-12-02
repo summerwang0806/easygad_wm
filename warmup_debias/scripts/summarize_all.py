@@ -48,6 +48,13 @@ ALL_EXPERIMENTS: list[tuple[str, str, str | None]] = [
     ("wd_r3_abl_pure_conf_reg", "R3-Abl: Pure ConfReg (no Curv)", "checkpoints/warmup_debias_round3_ablation/pure_conf_reg/eval"),
     ("wd_r3_abl_no_bias_gate", "R3-Abl: Only u_t Soften (no Bias Gate)", "checkpoints/warmup_debias_round3_ablation/no_bias_gate/eval"),
     ("wd_r3_abl_no_u_gate", "R3-Abl: Hard Bias Gate (no u_t Gate)", "checkpoints/warmup_debias_round3_ablation/no_u_gate/eval"),
+    # Module 3 Curvature Verification Controls & Purified Curvature Tests
+    ("wd_m3_vanilla_lr15e7", "M3-Ctrl: Vanilla SFT (low lr=1.5e-7)", "checkpoints/warmup_debias_module3/vanilla_lr15e7/eval"),
+    ("wd_m3_vanilla_lr3e7", "M3-Ctrl: Vanilla SFT (low lr=3e-7)", "checkpoints/warmup_debias_module3/vanilla_lr3e7/eval"),
+    ("wd_m3_pure_wm_curv_shift", "M3-Exp4a: Pure WM-Shift Curv (no ConfReg)", "checkpoints/warmup_debias_module3/pure_wm_curv_shift/eval"),
+    ("wd_m3_confreg_wm_curv_shift", "M3-Exp4b: ConfReg + WM-Shift Curv", "checkpoints/warmup_debias_module3/confreg_wm_curv_shift/eval"),
+    ("wd_m3_pure_wm_curv_wce", "M3-Exp4a: Pure WM-WCE Curv (no ConfReg)", "checkpoints/warmup_debias_module3/pure_wm_curv_wce/eval"),
+    ("wd_m3_confreg_wm_curv_wce", "M3-Exp4b: ConfReg + WM-WCE Curv", "checkpoints/warmup_debias_module3/confreg_wm_curv_wce/eval"),
 ]
 
 
@@ -167,8 +174,8 @@ def main() -> None:
         elif (r1_archive / f"{exp_name}_dolly_report.md").exists():
             report_md = r1_archive / f"{exp_name}_dolly_report.md"
 
-        # Skip Round 2 entries that haven't produced any results yet
-        if exp_name.startswith("wd_r2_") and not wb and report_md is None:
+        # Skip optional Round 2 / Module 3 entries that haven't produced any results yet
+        if exp_name.startswith(("wd_r2_", "wd_m3_")) and not wb and report_md is None:
             continue
 
         dl = parse_dolly_report(report_md)

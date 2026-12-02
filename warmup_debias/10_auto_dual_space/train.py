@@ -63,15 +63,21 @@ def main() -> None:
     parser.add_argument("--bias-model-path", type=str, default=None, help="Prompt-blind bias HF model (optional when --no-bias-gate)")
     parser.add_argument(
         "--dist-mode",
-        choices=["adaptive_poe", "conf_reg"],
+        choices=["adaptive_poe", "conf_reg", "vanilla"],
         default="adaptive_poe",
-        help="Upstream hyperparameter-free distribution debiasing mode",
+        help="Upstream distribution mode (use 'vanilla' for standalone purified curvature tests)",
     )
     parser.add_argument(
         "--curv-mode",
         choices=["wiener", "sqrt", "none"],
         default="wiener",
         help="Downstream parameter-free curvature gate (use 'none' for vanilla AdamW ablation)",
+    )
+    parser.add_argument(
+        "--curv-proxy",
+        choices=["uncond_ce", "wm_weighted_ce", "wm_logit_shift"],
+        default="uncond_ce",
+        help="Gradient proxy for F_spur: old full uncond_ce vs purified wm_weighted_ce / wm_logit_shift",
     )
     parser.add_argument(
         "--no-bias-gate",
@@ -100,17 +106,26 @@ def main() -> None:
 
     student, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, device)
 
-    need_bias_model = not (args.dist_mode == "conf_reg" and args.no_bias_gate)
-    if need_bias_model and not args.bias_model_path:
-        parser.error("--bias-model-path is required unless --dist-mode conf_reg --no-bias-gate is set.")
-
     need_spur_grad = (args.curv_mode != "none") or args.ortho_proj
+    need_bias_model = (
+        (args.dist_mode == "adaptive_poe")
+        or (args.dist_mode == "conf_reg" and not args.no_bias_gate)
+        or (need_spur_grad and args.curv_proxy != "uncond_ce")
+    )
+    need_base_ref = (
+        (args.dist_mode in ("adaptive_poe", "conf_reg"))
+        or (need_spur_grad and args.curv_proxy != "uncond_ce")
+    )
+    if need_bias_model and not args.bias_model_path:
+        parser.error("--bias-model-path is required for this dist_mode / curv_proxy combination.")
 
-    print(f"[10_auto_dual_space] Loading frozen base{' & bias' if need_bias_model else ''} model(s) on {device}...", flush=True)
-    base_ref = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
-    base_ref.eval()
-    for p in base_ref.parameters():
-        p.requires_grad_(False)
+    base_ref = None
+    if need_base_ref:
+        print(f"[10_auto_dual_space] Loading frozen base{' & bias' if need_bias_model else ''} model(s) on {device}...", flush=True)
+        base_ref = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.bfloat16, trust_remote_code=True).to(device)
+        base_ref.eval()
+        for p in base_ref.parameters():
+            p.requires_grad_(False)
 
     bias_model = None
     if need_bias_model:
@@ -153,10 +168,11 @@ def main() -> None:
         abl_suffix += "_nobias"
     if args.no_u_gate:
         abl_suffix += "_nou"
-    tag = f"dual_{args.dist_mode}_{args.curv_mode}{'_proj' if args.ortho_proj else ''}{abl_suffix}"
+    proxy_suffix = f"_{args.curv_proxy}" if (need_spur_grad and args.curv_proxy != "uncond_ce") else ""
+    tag = f"dual_{args.dist_mode}_{args.curv_mode}{proxy_suffix}{'_proj' if args.ortho_proj else ''}{abl_suffix}"
     print(
         f"[10_auto_dual_space:{tag}] samples={len(ds)}, total_steps={total_steps}, "
-        f"lr={args.lr}, dist_mode={args.dist_mode}, curv_mode={args.curv_mode}, "
+        f"lr={args.lr}, dist_mode={args.dist_mode}, curv_mode={args.curv_mode}, curv_proxy={args.curv_proxy}, "
         f"no_bias_gate={args.no_bias_gate}, no_u_gate={args.no_u_gate}, ortho_proj={args.ortho_proj}",
         flush=True,
     )
@@ -180,10 +196,68 @@ def main() -> None:
                     u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
                     u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
                     u_lbl = mb["uncond_labels"].to(device, non_blocking=True)
-                    with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                        loss_u = compute_causal_ce_loss(student(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
-                    loss_u.backward()
-                    spur_loss_val += float(loss_u.item())
+                    if args.curv_proxy == "uncond_ce":
+                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                            loss_u = compute_causal_ce_loss(student(input_ids=u_ids, attention_mask=u_mask).logits, u_lbl) / grad_accum
+                        loss_u.backward()
+                        spur_loss_val += float(loss_u.item())
+                    else:
+                        u_starts = mb["uncond_resp_starts"].tolist()
+                        r_lens = mb["resp_lens"].tolist()
+                        with torch.no_grad():
+                            wm_u_logits = bias_model(input_ids=u_ids, attention_mask=u_mask).logits
+                            base_u_logits = base_ref(input_ids=u_ids, attention_mask=u_mask).logits
+                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                            stu_u_logits = student(input_ids=u_ids, attention_mask=u_mask).logits
+                        if args.curv_proxy == "wm_weighted_ce":
+                            tok_losses, tok_weights = [], []
+                            for i in range(u_ids.size(0)):
+                                us, rl = int(u_starts[i]), int(r_lens[i])
+                                if rl <= 0 or us <= 0:
+                                    continue
+                                s_resp = stu_u_logits[i, us - 1 : us - 1 + rl, :].float()
+                                t_resp = u_lbl[i, us : us + rl]
+                                valid = t_resp != -100
+                                if not torch.any(valid):
+                                    continue
+                                safe_t = t_resp.clamp(min=0)
+                                with torch.no_grad():
+                                    wm_lp = F.log_softmax(wm_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                                    base_lp = F.log_softmax(base_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                                    delta_t = (wm_lp - base_lp).clamp(-args.delta_clamp, args.delta_clamp).gather(-1, safe_t.unsqueeze(-1)).squeeze(-1)
+                                    delta_c = delta_t - delta_t[valid].mean()
+                                    w_t = torch.relu(delta_c) * valid.float()
+                                if float(w_t.sum().item()) <= 1e-8:
+                                    continue
+                                nll = -F.log_softmax(s_resp, dim=-1).gather(-1, safe_t.unsqueeze(-1)).squeeze(-1)
+                                tok_losses.append((nll * w_t).sum())
+                                tok_weights.append(w_t.sum())
+                            loss_u = (torch.stack(tok_losses).sum() / torch.stack(tok_weights).sum().clamp(min=1e-8)) if tok_losses else None
+                        else:
+                            # wm_logit_shift: pure excess probability-shift gradient (p_base - p_wm)
+                            total_l = None
+                            total_toks = 0
+                            for i in range(u_ids.size(0)):
+                                us, rl = int(u_starts[i]), int(r_lens[i])
+                                if rl <= 0 or us <= 0:
+                                    continue
+                                s_resp = stu_u_logits[i, us - 1 : us - 1 + rl, :].float()
+                                t_resp = u_lbl[i, us : us + rl]
+                                valid = t_resp != -100
+                                n_valid = int(valid.sum().item())
+                                if n_valid == 0:
+                                    continue
+                                with torch.no_grad():
+                                    p_wm = F.softmax(wm_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                                    p_base = F.softmax(base_u_logits[i, us - 1 : us - 1 + rl, :].float(), dim=-1)
+                                    shift = p_base - p_wm
+                                per_tok = (shift * s_resp).sum(dim=-1)[valid].sum()
+                                total_l = per_tok if total_l is None else (total_l + per_tok)
+                                total_toks += n_valid
+                            loss_u = (total_l / float(total_toks)) if (total_l is not None and total_toks > 0) else None
+                        if loss_u is not None:
+                            (loss_u / grad_accum).backward()
+                            spur_loss_val += float((loss_u / grad_accum).item())
 
                 # Align gradient norm scale with g_task so v_hat and fs_hat are directly comparable
                 torch.nn.utils.clip_grad_norm_(params, args.grad_clip)
@@ -208,6 +282,14 @@ def main() -> None:
                 c_ids = mb["cond_input_ids"].to(device, non_blocking=True)
                 c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
                 c_lbl = mb["cond_labels"].to(device, non_blocking=True)
+
+                if args.dist_mode == "vanilla":
+                    with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                        loss_c = compute_causal_ce_loss(student(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
+                    loss_c.backward()
+                    task_loss_val += float(loss_c.item())
+                    continue
+
                 u_ids = mb["uncond_input_ids"].to(device, non_blocking=True)
                 u_mask = mb["uncond_attention_mask"].to(device, non_blocking=True)
                 c_starts = mb["cond_resp_starts"].tolist()
@@ -385,6 +467,7 @@ def main() -> None:
             "bias_model_path": args.bias_model_path,
             "dist_mode": args.dist_mode,
             "curv_mode": args.curv_mode,
+            "curv_proxy": args.curv_proxy,
             "ortho_proj": args.ortho_proj,
             "train_file": args.train_file,
             "steps": global_step,
