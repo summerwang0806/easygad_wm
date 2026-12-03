@@ -56,21 +56,25 @@ def sequence_response_logps(
     labels: torch.Tensor,
     length_norm: bool = True,
 ) -> torch.Tensor:
-    """Compute per-sequence response log-prob (mean or sum over non-(-100) tokens)."""
-    shift_logits = logits[:, :-1, :].float()
+    """Compute per-sequence response log-prob (mean or sum over non-(-100) tokens).
+
+    Processes one sequence at a time and filters to valid response positions before
+    casting to fp32 so Qwen2.5's 152k vocab does not spike VRAM on long prompts.
+    """
+    shift_logits = logits[:, :-1, :]
     shift_labels = labels[:, 1:]
-    valid_mask = shift_labels != -100
-    safe_labels = shift_labels.clamp(min=0)
-
-    log_probs = F.log_softmax(shift_logits, dim=-1)
-    tok_logps = log_probs.gather(-1, safe_labels.unsqueeze(-1)).squeeze(-1)
-    tok_logps = tok_logps * valid_mask.float()
-
-    seq_sum = tok_logps.sum(dim=-1)
-    if length_norm:
-        denom = valid_mask.float().sum(dim=-1).clamp(min=1.0)
-        return seq_sum / denom
-    return seq_sum
+    out: list[torch.Tensor] = []
+    for i in range(shift_logits.size(0)):
+        mask = shift_labels[i] != -100
+        if not bool(mask.any()):
+            out.append(shift_logits.new_zeros((), dtype=torch.float32))
+            continue
+        valid_logits = shift_logits[i, mask, :].float()
+        valid_labels = shift_labels[i, mask]
+        # Equivalent to log_softmax(valid_logits).gather(-1, valid_labels) without extra buffers
+        tok_logps = -F.cross_entropy(valid_logits, valid_labels, reduction="none")
+        out.append(tok_logps.mean() if length_norm else tok_logps.sum())
+    return torch.stack(out, dim=0)
 
 
 def main() -> None:
