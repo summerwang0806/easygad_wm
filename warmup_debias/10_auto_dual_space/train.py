@@ -278,6 +278,12 @@ def main() -> None:
             u_mean_sum = 0.0
             u_mean_cnt = 0
 
+            # Exact macro-batch global token count (matches EasyGAD token-mean & LLaMA-Factory num_items_in_batch)
+            macro_valid_tokens = max(
+                1,
+                sum(int((mb["cond_labels"][:, 1:] != -100).sum().item()) for mb in macro_batches),
+            )
+
             for mb in macro_batches:
                 c_ids = mb["cond_input_ids"].to(device, non_blocking=True)
                 c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
@@ -285,7 +291,18 @@ def main() -> None:
 
                 if args.dist_mode == "vanilla":
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                        loss_c = compute_causal_ce_loss(student(input_ids=c_ids, attention_mask=c_mask).logits, c_lbl) / grad_accum
+                        stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits
+                        shift_logits = stu_logits[:, :-1, :].float().contiguous()
+                        shift_labels = c_lbl[:, 1:].contiguous()
+                        loss_c = (
+                            F.cross_entropy(
+                                shift_logits.view(-1, shift_logits.size(-1)),
+                                shift_labels.view(-1),
+                                ignore_index=-100,
+                                reduction="sum",
+                            )
+                            / float(macro_valid_tokens)
+                        )
                     loss_c.backward()
                     task_loss_val += float(loss_c.item())
                     continue
@@ -308,7 +325,7 @@ def main() -> None:
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     stu_logits = student(input_ids=c_ids, attention_mask=c_mask).logits
 
-                sample_losses = []
+                sample_loss_sums = []
                 for i in range(c_ids.size(0)):
                     cs, us, rl = int(c_starts[i]), int(u_starts[i]), int(r_lens[i])
                     if rl <= 0 or cs <= 0 or (need_bias_model and us <= 0):
@@ -338,7 +355,7 @@ def main() -> None:
                     if args.dist_mode == "adaptive_poe":
                         # Per-token uncertainty-weighted PoE: deterministic tokens keep u_t ~ 0
                         poe_logits = s_resp + u_t.unsqueeze(-1) * delta
-                        sample_losses.append(F.cross_entropy(poe_logits, t_resp, ignore_index=-100, reduction="mean"))
+                        sample_loss_sums.append(F.cross_entropy(poe_logits, t_resp, ignore_index=-100, reduction="sum"))
                     else:
                         # Utama-style Confidence Regularization with modular ablation gates
                         with torch.no_grad():
@@ -355,10 +372,10 @@ def main() -> None:
                         nll_hard = -stu_log_probs.gather(dim=-1, index=safe_t.unsqueeze(-1)).squeeze(-1)
                         ce_base = -(base_c_probs * stu_log_probs).sum(dim=-1)
                         tok_loss = (1.0 - w_soft) * nll_hard + w_soft * ce_base
-                        sample_losses.append(tok_loss[valid_mask].mean())
+                        sample_loss_sums.append(tok_loss[valid_mask].sum())
 
-                if sample_losses:
-                    loss_c = torch.stack(sample_losses).mean() / grad_accum
+                if sample_loss_sums:
+                    loss_c = torch.stack(sample_loss_sums).sum() / float(macro_valid_tokens)
                     loss_c.backward()
                     task_loss_val += float(loss_c.item())
 
