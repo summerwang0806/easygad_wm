@@ -1,6 +1,6 @@
 # WM-Basin Multi-Window TPR@FPR Summary (`suspects_mw`)
 
-- **Generated (UTC)**: `2026-12-01T12:00:02.960020+00:00`
+- **Generated (UTC)**: `2026-12-04T07:12:51.727287+00:00`
 - **Probe**: `/app/public_models/Qwen2.5-0.5B` (LoRA `r=128`, epochs=`4`)
 - **Projector**: `proj_dim=131072`, `weighting=token`
 - **Clean PCA**: `q=40`, `57` cells (`19` base models)
