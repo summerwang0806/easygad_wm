@@ -92,39 +92,60 @@ def build_rewrite_prompt_ids(tokenizer: Any, response: str, max_input_tokens: in
 
 
 @torch.no_grad()
-def b4_contrastive_generate(
+def b4_contrastive_generate_batch(
     sem_model: Any,
     wm_proxy: Any,
     base_proxy: Any,
     tokenizer: Any,
-    prompt_ids: list[int],
+    prompt_ids_list: list[list[int]],
     max_new_tokens: int,
     alpha: float,
     tau: float,
     temperature: float,
     top_p: float,
     device: str,
-) -> str:
-    """Autoregressive B4 decoding with KV-cache across semantic + proxy pair."""
+) -> list[str]:
+    """Batched autoregressive B4 decoding with KV-cache across semantic + proxy pair."""
+    bsz = len(prompt_ids_list)
+    pad_id = tokenizer.pad_token_id
+    if pad_id is None:
+        pad_id = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else 0
     bos_id = tokenizer.bos_token_id
     if bos_id is None:
         bos_id = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else 0
+
     eos_ids = {tokenizer.eos_token_id} if tokenizer.eos_token_id is not None else set()
     im_end = tokenizer.convert_tokens_to_ids("<|im_end|>")
     if isinstance(im_end, int) and im_end >= 0:
         eos_ids.add(im_end)
 
-    sem_input = torch.tensor([prompt_ids], dtype=torch.long, device=device)
-    proxy_input = torch.tensor([[int(bos_id)]], dtype=torch.long, device=device)
+    # Left-pad semantic prompts so the last token is always the prompt end
+    max_plen = max(len(ids) for ids in prompt_ids_list)
+    sem_input = torch.full((bsz, max_plen), int(pad_id), dtype=torch.long, device=device)
+    sem_attn = torch.zeros((bsz, max_plen), dtype=torch.long, device=device)
+    for i, ids in enumerate(prompt_ids_list):
+        plen = len(ids)
+        sem_input[i, max_plen - plen :] = torch.tensor(ids, dtype=torch.long, device=device)
+        sem_attn[i, max_plen - plen :] = 1
+
+    # Prompt-blind proxies all start from the same single BOS token (no padding needed)
+    proxy_input = torch.full((bsz, 1), int(bos_id), dtype=torch.long, device=device)
 
     sem_past = None
     wm_past = None
     base_past = None
-    generated: list[int] = []
+    finished = [False] * bsz
+    generated: list[list[int]] = [[] for _ in range(bsz)]
+    log_tau = math.log(max(tau, 1e-8))
 
     for _step in range(max_new_tokens):
         with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-            sem_out = sem_model(input_ids=sem_input, past_key_values=sem_past, use_cache=True)
+            sem_out = sem_model(
+                input_ids=sem_input,
+                attention_mask=sem_attn,
+                past_key_values=sem_past,
+                use_cache=True,
+            )
             wm_out = wm_proxy(input_ids=proxy_input, past_key_values=wm_past, use_cache=True)
             base_out = base_proxy(input_ids=proxy_input, past_key_values=base_past, use_cache=True)
 
@@ -132,48 +153,59 @@ def b4_contrastive_generate(
         wm_past = wm_out.past_key_values
         base_past = base_out.past_key_values
 
-        sem_logp = F.log_softmax(sem_out.logits[0, -1, :].float(), dim=-1)
-        wm_logp = F.log_softmax(wm_out.logits[0, -1, :].float(), dim=-1)
-        base_logp = F.log_softmax(base_out.logits[0, -1, :].float(), dim=-1)
+        sem_logp = F.log_softmax(sem_out.logits[:, -1, :].float(), dim=-1)
+        wm_logp = F.log_softmax(wm_out.logits[:, -1, :].float(), dim=-1)
+        base_logp = F.log_softmax(base_out.logits[:, -1, :].float(), dim=-1)
 
-        # Align vocab length safely in case of minor padding mismatch
-        v_len = min(sem_logp.size(0), wm_logp.size(0), base_logp.size(0))
-        sem_logp = sem_logp[:v_len]
-        wm_logp = wm_logp[:v_len]
-        base_logp = base_logp[:v_len]
+        v_len = min(sem_logp.size(-1), wm_logp.size(-1), base_logp.size(-1))
+        sem_logp = sem_logp[:, :v_len]
+        wm_logp = wm_logp[:, :v_len]
+        base_logp = base_logp[:, :v_len]
 
-        # Adaptive plausibility constraint from Contrastive Decoding / B4
-        max_logp = sem_logp.max()
-        plausible_mask = sem_logp >= (max_logp + math.log(max(tau, 1e-8)))
+        max_logp = sem_logp.max(dim=-1, keepdim=True).values
+        plausible_mask = sem_logp >= (max_logp + log_tau)
 
-        wm_bias = wm_logp - base_logp
-        scores = sem_logp - alpha * wm_bias
+        scores = sem_logp - alpha * (wm_logp - base_logp)
         scores = scores.masked_fill(~plausible_mask, float("-inf"))
 
         if temperature <= 0.0:
-            next_id = int(torch.argmax(scores).item())
+            next_ids = torch.argmax(scores, dim=-1)
         else:
             probs = F.softmax(scores / temperature, dim=-1)
             if 0.0 < top_p < 1.0:
-                sorted_probs, sorted_idx = torch.sort(probs, descending=True)
+                sorted_probs, sorted_idx = torch.sort(probs, dim=-1, descending=True)
                 cum_probs = torch.cumsum(sorted_probs, dim=-1)
                 remove = cum_probs > top_p
-                remove[0] = False
+                remove[:, 0] = False
                 sorted_probs = sorted_probs.masked_fill(remove, 0.0)
-                sorted_probs = sorted_probs / sorted_probs.sum().clamp(min=1e-12)
+                sorted_probs = sorted_probs / sorted_probs.sum(dim=-1, keepdim=True).clamp(min=1e-12)
                 sampled_pos = torch.multinomial(sorted_probs, num_samples=1)
-                next_id = int(sorted_idx[sampled_pos].item())
+                next_ids = sorted_idx.gather(-1, sampled_pos).squeeze(-1)
             else:
-                next_id = int(torch.multinomial(probs, num_samples=1).item())
+                next_ids = torch.multinomial(probs, num_samples=1).squeeze(-1)
 
-        if next_id in eos_ids:
+        next_list = next_ids.tolist()
+        for i, nid in enumerate(next_list):
+            if finished[i]:
+                next_list[i] = int(pad_id)
+                continue
+            if nid in eos_ids:
+                finished[i] = True
+                next_list[i] = int(pad_id)
+            else:
+                generated[i].append(nid)
+
+        if all(finished):
             break
-        generated.append(next_id)
-        next_tensor = torch.tensor([[next_id]], dtype=torch.long, device=device)
+
+        next_tensor = torch.tensor(next_list, dtype=torch.long, device=device).unsqueeze(1)
         sem_input = next_tensor
         proxy_input = next_tensor
+        sem_attn = torch.cat(
+            [sem_attn, torch.ones((bsz, 1), dtype=torch.long, device=device)], dim=1
+        )
 
-    return tokenizer.decode(generated, skip_special_tokens=True).strip()
+    return [tokenizer.decode(g, skip_special_tokens=True).strip() for g in generated]
 
 
 def load_progress(progress_path: Path) -> dict[int, str]:
@@ -216,6 +248,7 @@ def main() -> None:
     parser.add_argument("--base-proxy", type=str, default=None, help="Clean base Qwen2.5-0.5B proxy model.")
     parser.add_argument("--alpha", type=float, default=1.0, help="B4 watermark subtraction strength (default: 1.0).")
     parser.add_argument("--tau", type=float, default=0.01, help="Adaptive plausibility cutoff (default: 0.01).")
+    parser.add_argument("--batch-size", type=int, default=16, help="Batch size for parallel B4 decoding (default: 16).")
     parser.add_argument("--temperature", type=float, default=0.7, help="Sampling temperature (0 for greedy).")
     parser.add_argument("--top-p", type=float, default=0.9)
     parser.add_argument("--max-input-tokens", type=int, default=1536)
@@ -269,21 +302,34 @@ def main() -> None:
         ).to(device).eval()
 
         t0 = time.time()
+        processed = 0
+        # Sort todo by response length so batches have minimal padding waste
+        todo_sorted = sorted(todo, key=lambda idx: len(responses[idx] or ""))
         with progress_path.open("a", encoding="utf-8") as pf:
-            for count, idx in enumerate(todo, start=1):
-                orig = responses[idx] or ""
-                if not orig.strip():
-                    scrubbed = orig
-                else:
-                    p_ids = build_rewrite_prompt_ids(tokenizer, orig, args.max_input_tokens)
-                    orig_tok_len = len(tokenizer.encode(orig, add_special_tokens=False))
-                    budget = min(args.max_new_tokens, max(64, int(orig_tok_len * 1.25) + 32))
-                    scrubbed = b4_contrastive_generate(
+            for start in range(0, len(todo_sorted), args.batch_size):
+                batch_idxs = todo_sorted[start : start + args.batch_size]
+                non_empty_idxs: list[int] = []
+                prompt_ids_list: list[list[int]] = []
+                orig_lens: list[int] = []
+
+                for idx in batch_idxs:
+                    orig = responses[idx] or ""
+                    if not orig.strip():
+                        done[idx] = orig
+                        pf.write(json.dumps({"row_idx": idx, "scrubbed_response": orig}, ensure_ascii=False) + "\n")
+                    else:
+                        non_empty_idxs.append(idx)
+                        prompt_ids_list.append(build_rewrite_prompt_ids(tokenizer, orig, args.max_input_tokens))
+                        orig_lens.append(len(tokenizer.encode(orig, add_special_tokens=False)))
+
+                if non_empty_idxs:
+                    budget = min(args.max_new_tokens, max(64, int(max(orig_lens) * 1.25) + 32))
+                    scrubbed_list = b4_contrastive_generate_batch(
                         sem_model=sem_model,
                         wm_proxy=wm_proxy,
                         base_proxy=base_proxy,
                         tokenizer=tokenizer,
-                        prompt_ids=p_ids,
+                        prompt_ids_list=prompt_ids_list,
                         max_new_tokens=budget,
                         alpha=args.alpha,
                         tau=args.tau,
@@ -291,18 +337,22 @@ def main() -> None:
                         top_p=args.top_p,
                         device=device,
                     )
-                    if not scrubbed:
-                        scrubbed = orig
-                done[idx] = scrubbed
-                pf.write(json.dumps({"row_idx": idx, "scrubbed_response": scrubbed}, ensure_ascii=False) + "\n")
+                    for idx, scrubbed in zip(non_empty_idxs, scrubbed_list):
+                        orig = responses[idx] or ""
+                        final_resp = scrubbed if scrubbed else orig
+                        done[idx] = final_resp
+                        pf.write(
+                            json.dumps({"row_idx": idx, "scrubbed_response": final_resp}, ensure_ascii=False) + "\n"
+                        )
                 pf.flush()
 
-                if count % 50 == 0 or count == 1 or count == len(todo):
+                processed += len(batch_idxs)
+                if processed % (args.batch_size * 5) == 0 or processed == len(batch_idxs) or processed == len(todo_sorted):
                     elapsed = time.time() - t0
-                    rate = count / max(elapsed, 1e-6)
-                    eta_m = (len(todo) - count) / max(rate, 1e-6) / 60.0
+                    rate = processed / max(elapsed, 1e-6)
+                    eta_m = (len(todo_sorted) - processed) / max(rate, 1e-6) / 60.0
                     print(
-                        f"  [shard {args.shard_id}] {count}/{len(todo)} ({rate:.2f} rows/s, eta={eta_m:.1f}m)",
+                        f"  [shard {args.shard_id}] {processed}/{len(todo_sorted)} ({rate:.2f} rows/s, eta={eta_m:.1f}m)",
                         flush=True,
                     )
 

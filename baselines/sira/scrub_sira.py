@@ -97,7 +97,7 @@ def mark_high_surprisal_spans(
         logits = ref_model(input_ids=input_ids).logits[0, :-1, :].float()
     log_probs = F.log_softmax(logits, dim=-1)
     target = torch.tensor(ids, dtype=torch.long, device=device)
-    surprisals = -log_probs.gather(-1, target.unsqueeze(-1)).squeeze(-1).cpu().tolist()
+    surprisals = (-log_probs.gather(-1, target.unsqueeze(-1)).squeeze(-1)).cpu().tolist()
 
     # Select eligible non-whitespace/non-punctuation tokens
     eligible: list[tuple[int, float]] = []
