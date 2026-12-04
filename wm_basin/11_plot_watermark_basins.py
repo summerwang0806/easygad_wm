@@ -1329,6 +1329,12 @@ def main() -> None:
             "tp_delta3_gad",
             "wn_delta3_warmup_s2.5",
             "wn_delta3_gad_s2.5",
+            "bl_b4_a1.0_delta3_sft",
+            "bl_sira_p25_delta3_sft",
+            "bl_label_smoothing_eps0.1_delta3",
+            "bl_npo_s200_b0.1_delta3_warmup",
+            "bl_prune_10pct_delta3_warmup",
+            "bl_prune_20pct_delta3_warmup",
             "clean_gad_control",
             "base_qwen25_05b",
         ]
