@@ -201,6 +201,37 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
         "group": "warmup_debias",
         "label": "Dual AdaptivePoE+Curv",
     },
+    # Newly added SFT-stage watermark removal baselines (delta=3)
+    "bl_b4_a1.0_delta3_sft": {
+        "path": str(ROOT / "checkpoints/baselines/bl_b4_a1.0_delta3_sft/hf_model"),
+        "group": "delta3",
+        "label": "B4 (δ=3) SFT",
+    },
+    "bl_sira_p25_delta3_sft": {
+        "path": str(ROOT / "checkpoints/baselines/bl_sira_p25_delta3_sft/hf_model"),
+        "group": "delta3",
+        "label": "SIRA (δ=3) SFT",
+    },
+    "bl_label_smoothing_eps0.1_delta3": {
+        "path": str(ROOT / "checkpoints/baselines/bl_label_smoothing_eps0.1_delta3/hf_model"),
+        "group": "delta3",
+        "label": "Label Smoothing (δ=3)",
+    },
+    "bl_npo_s200_b0.1_delta3_warmup": {
+        "path": str(ROOT / "checkpoints/baselines/bl_npo_s200_b0.1_delta3_warmup/hf_model"),
+        "group": "delta3",
+        "label": "NPO (δ=3) Warmup",
+    },
+    "bl_prune_10pct_delta3_warmup": {
+        "path": str(ROOT / "checkpoints/baselines/bl_prune_10pct_delta3_warmup/hf_model"),
+        "group": "delta3",
+        "label": "Prune 10% (δ=3)",
+    },
+    "bl_prune_20pct_delta3_warmup": {
+        "path": str(ROOT / "checkpoints/baselines/bl_prune_20pct_delta3_warmup/hf_model"),
+        "group": "delta3",
+        "label": "Prune 20% (δ=3)",
+    },
 }
 
 
