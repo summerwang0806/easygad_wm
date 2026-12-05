@@ -201,8 +201,8 @@ class TraceBank:
                 sub_logits = logits[i, pos_lo:pos_hi, : self.vocab_size]
 
                 if wn_patch is not None:
-                    # Apply exact ACL WN RuleTable bias (global_scores + prefix_scores)
-                    sub_logits = sub_logits.float() + wn_patch["global_bias"]
+                    # Apply exact ACL WN RuleTable bias subtraction (matches 11_plot_watermark_basins.py)
+                    sub_logits = sub_logits.float() - wn_patch["global_bias"]
                     prefix_scores = wn_patch["prefix_scores"]
                     max_prefix = wn_patch["max_prefix"]
                     strength = wn_patch["strength"]
@@ -212,9 +212,11 @@ class TraceBank:
                             for length in range(1, len(ctx) + 1):
                                 match = prefix_scores.get(ctx[-length:])
                                 if match is not None:
-                                    for tok_id, val in match.items():
-                                        if 0 <= tok_id < self.vocab_size and val:
-                                            sub_logits[t_idx, tok_id] += strength * float(val)
+                                    weight, scores = match
+                                    if weight:
+                                        for tok_id, val in scores.items():
+                                            if 0 <= tok_id < self.vocab_size and val:
+                                                sub_logits[t_idx, tok_id] -= strength * float(weight) * float(val)
 
                 preds = sub_logits.argmax(dim=-1)
                 row_idxs = torch.tensor(

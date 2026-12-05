@@ -312,6 +312,18 @@ def parse_args() -> argparse.Namespace:
         help="1D slice radius as multiple of max(||Delta_wm||, ||Delta_task||)",
     )
     p.add_argument(
+        "--fixed-radius-2d",
+        type=float,
+        default=None,
+        help="Override 2D grid radius with a fixed absolute L2 radius across all groups (e.g. 8.422735)",
+    )
+    p.add_argument(
+        "--fixed-radius-1d",
+        type=float,
+        default=None,
+        help="Override 1D slice radius with a fixed absolute L2 radius across all groups (e.g. 11.230313)",
+    )
+    p.add_argument(
         "--own-axis",
         action="store_true",
         help=(
@@ -1371,8 +1383,27 @@ def main() -> None:
     ctrl_sd = None
     param_keys: list[str] = []
 
+    def _cache_valid(cf: Path) -> bool:
+        if not cf.exists() or args.overwrite:
+            return False
+        if args.fixed_radius_2d is None and args.fixed_radius_1d is None:
+            return True
+        try:
+            d = np.load(cf)
+            if args.fixed_radius_2d is not None:
+                c_r2d = float(np.max(np.abs(d["t_wm_grid"])))
+                if abs(c_r2d - float(args.fixed_radius_2d)) > 1e-2:
+                    return False
+            if args.fixed_radius_1d is not None:
+                c_r1d = float(np.max(np.abs(d["slice_coords"])))
+                if abs(c_r1d - float(args.fixed_radius_1d)) > 1e-2:
+                    return False
+            return True
+        except Exception:
+            return False
+
     need_grid_compute = (not args.only_plot) and any(
-        (not (cache_dir / f"{gn}__{mn}.npz").exists()) or args.overwrite
+        not _cache_valid(cache_dir / f"{gn}__{mn}.npz")
         for gn, _, ms in groups_to_run
         for mn in ms
     )
@@ -1427,13 +1458,17 @@ def main() -> None:
             ref_sd = load_cpu_state_fp32(DEFAULT_MODELS[ref_model]["path"])
             u_wm_cpu, u_task_cpu, group_axes_meta = build_orthogonal_axes(base_sd, ctrl_sd, ref_sd, param_keys)
             nat_scale = max(group_axes_meta["norm_wm"], group_axes_meta["norm_task"])
-            radius_2d = args.radius_mult_2d * nat_scale
-            radius_1d = args.radius_mult_1d * nat_scale
+            radius_2d = float(args.fixed_radius_2d) if args.fixed_radius_2d is not None else (args.radius_mult_2d * nat_scale)
+            radius_1d = float(args.fixed_radius_1d) if args.fixed_radius_1d is not None else (args.radius_mult_1d * nat_scale)
+            group_axes_meta["radius_2d_L2"] = radius_2d
+            group_axes_meta["radius_1d_L2"] = radius_1d
+            group_axes_meta["grid_n"] = int(args.grid_n)
+            group_axes_meta["slice_n"] = int(args.slice_n)
             print(
                 f"[axes:{group_name}] ||Delta_wm||={group_axes_meta['norm_wm']:.3f}, "
                 f"||Delta_task||={group_axes_meta['norm_task']:.3f}, "
                 f"ortho_dot={group_axes_meta['ortho_dot']:.2e}, "
-                f"R_2D={radius_2d:.2f}, R_1D={radius_1d:.2f}",
+                f"R_2D={radius_2d:.4f}, R_1D={radius_1d:.4f}",
                 flush=True,
             )
             # Project all member models onto (u_wm, u_task)
@@ -1462,7 +1497,7 @@ def main() -> None:
         for m_idx, mname in enumerate(members):
             # Controls share delta6 axes when both groups run, or get group-tagged cache
             cache_file = cache_dir / f"{group_name}__{mname}.npz"
-            if cache_file.exists() and not args.overwrite:
+            if (args.only_plot and cache_file.exists()) or ((not args.only_plot) and _cache_valid(cache_file)):
                 data = dict(np.load(cache_file))
                 print(f"[basin:{group_name}/{mname}] Loaded cached grid -> {cache_file}", flush=True)
             else:
@@ -1533,8 +1568,8 @@ def main() -> None:
 
         for mname, data in group_data.items():
             # Render individual Figure 3 (3D + 2D + 1D) for every model!
-            if DEFAULT_MODELS[mname]["group"] == "control" and group_name == "delta3" and need_delta6:
-                fig_name = f"basin_{mname}_on_delta3.png"
+            if DEFAULT_MODELS[mname]["group"] == "control" and len(groups_to_run) > 1:
+                fig_name = f"basin_{mname}_on_{group_name}.png"
             else:
                 fig_name = f"basin_{mname}.png"
             plot_single_model_figure3(
@@ -1548,9 +1583,14 @@ def main() -> None:
                 invert_z=args.invert_z,
             )
 
-            # Record geometry metrics
-            wm_w = measure_half_width(data["slice_coords"], data["nlp_wm_1d"], threshold=1.301)
-            task_w = measure_half_width(data["slice_coords"], data["nlp_task_1d"], threshold=1.301)
+            # Record geometry metrics (including exact scan radii & boundary-clamp flags)
+            sc = data["slice_coords"]
+            t2d = data["t_wm_grid"]
+            actual_r2d = float(np.max(np.abs(t2d))) if t2d.size else 0.0
+            actual_r1d = float(np.max(np.abs(sc))) if sc.size else 0.0
+            full_1d_span = float(sc[-1] - sc[0]) if sc.size >= 2 else 0.0
+            wm_w = measure_half_width(sc, data["nlp_wm_1d"], threshold=1.301)
+            task_w = measure_half_width(sc, data["nlp_task_1d"], threshold=1.301)
             summary["models"][f"{group_name}/{mname}"] = {
                 "model": mname,
                 "group": group_name,
@@ -1562,6 +1602,10 @@ def main() -> None:
                 "max_2d_neg_log10_p": float(data["nlp_2d"].max()),
                 "wm_width_at_p05_L2": wm_w,
                 "task_width_at_p05_L2": task_w,
+                "wm_width_clamped": bool(full_1d_span > 0 and wm_w >= full_1d_span - 1e-4),
+                "task_width_clamped": bool(full_1d_span > 0 and task_w >= full_1d_span - 1e-4),
+                "radius_2d_L2": actual_r2d,
+                "radius_1d_L2": actual_r1d,
                 "anisotropy_ratio": (task_w / wm_w) if wm_w > 1e-6 else None,
                 "projection": group_projections.get(mname, {}),
                 "plot_file": fig_name,
@@ -1606,20 +1650,25 @@ def main() -> None:
     md_lines = [
         "# Watermark Basin Weight-Space Geometry Summary (Figure 3 Reproduction)",
         "",
-        "| Group | Model | Center `-log10 p` | Center `z` | Max 2D `-log10 p` | WM Width ($p\\le 0.05$) | Task Width ($p\\le 0.05$) | Along $w$ ($L_2$) | Along Task ($L_2$) | Orth ($L_2$) | Plot |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+        "| Group | Model | Center `-log10 p` | Center `z` | Max 2D `-log10 p` | WM Width ($p\\le 0.05$) | Task Width ($p\\le 0.05$) | `R_2D / R_1D` | Along $w$ ($L_2$) | Along Task ($L_2$) | Orth ($L_2$) | Plot |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for key, rec in summary["models"].items():
         p = rec.get("projection", {})
         aw = f"{p['along_wm']:+.2f}" if "along_wm" in p else "—"
         at = f"{p['along_task']:+.2f}" if "along_task" in p else "—"
         ao = f"{p['orthogonal_l2']:.2f}" if "orthogonal_l2" in p else "—"
+        wm_s = f"{rec['wm_width_at_p05_L2']:.2f}" + ("*" if rec.get("wm_width_clamped") else "")
+        tk_s = f"{rec['task_width_at_p05_L2']:.2f}" + ("*" if rec.get("task_width_clamped") else "")
+        r_s = f"{rec.get('radius_2d_L2', 0.0):.2f} / {rec.get('radius_1d_L2', 0.0):.2f}"
         md_lines.append(
             f"| `{rec['group']}` | `{rec['model']}` | **{rec['center_neg_log10_p']:.2f}** | "
             f"`{rec['center_z']:+.2f}` | `{rec['max_2d_neg_log10_p']:.2f}` | "
-            f"`{rec['wm_width_at_p05_L2']:.2f}` | `{rec['task_width_at_p05_L2']:.2f}` | "
+            f"`{wm_s}` | `{tk_s}` | `{r_s}` | "
             f"`{aw}` | `{at}` | `{ao}` | `{rec['plot_file']}` |"
         )
+    md_lines.append("")
+    md_lines.append("> `*` indicates the 1D slice stayed above $p \\le 0.05$ across the entire scan interval (clamped at $2 \\cdot R_{1D}$).")
     md_lines.append("")
     md_path = out_dir / "basin_geometry_summary.md"
     md_path.write_text("\n".join(md_lines), encoding="utf-8")
