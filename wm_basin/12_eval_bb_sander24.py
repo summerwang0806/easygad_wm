@@ -52,6 +52,7 @@ Z_THRESHOLDS = {
 # Default suspects matching our ICML 2027 tables (delta=3 + references + GAD variants + Ours)
 DEFAULT_SUSPECTS = [
     "base_qwen25_05b",
+    "clean_warmup_control",
     "clean_gad_control",
     "up_dipper_delta3_warmup",
     "tp_delta3_warmup",

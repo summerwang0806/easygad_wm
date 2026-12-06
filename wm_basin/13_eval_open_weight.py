@@ -52,6 +52,7 @@ Z_THRESHOLDS = {
 
 DEFAULT_TARGET_MODELS = [
     "base_qwen25_05b",
+    "clean_warmup_control",
     "clean_gad_control",
     "up_dipper_delta3_warmup",
     "tp_delta3_warmup",
@@ -319,6 +320,11 @@ def main() -> None:
     p.add_argument("--hash-key", type=int, default=DEFAULT_TRUE_KEY)
     p.add_argument("--gamma", type=float, default=DEFAULT_GAMMA)
     p.add_argument("--out-dir", type=Path, default=Path("wm_basin/results"))
+    p.add_argument(
+        "--merge-existing",
+        action="store_true",
+        help="Merge newly evaluated --models into existing open_weight_summary.json/.md instead of overwriting",
+    )
     args = p.parse_args()
 
     mod11 = load_basin_module()
@@ -388,8 +394,20 @@ def main() -> None:
         )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = args.out_dir / "open_weight_summary.json"
+    if args.merge_existing and json_path.exists():
+        import json as _json
+
+        prev_doc = _json.loads(json_path.read_text(encoding="utf-8"))
+        prev_map = {r["model"]: r for r in prev_doc.get("results", [])}
+        for r in results:
+            prev_map[r["model"]] = r
+        order = [m for m in DEFAULT_TARGET_MODELS if m in prev_map]
+        extras = [m for m in prev_map if m not in order]
+        results = [prev_map[m] for m in order + extras]
+
     cfg_dump = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
-    write_json(args.out_dir / "open_weight_summary.json", {"config": cfg_dump, "results": results})
+    write_json(json_path, {"config": cfg_dump, "results": results})
 
     lines = [
         "# Open-Weight Parameter-Level White-Box Detection (Sander et al., NeurIPS 2024; Chang et al., 2026)",

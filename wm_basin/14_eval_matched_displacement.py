@@ -47,6 +47,7 @@ HOMOLOGOUS_GROUPS: list[dict[str, Any]] = [
         "ref_model": "kgw_delta3_warmup",
         "members": [
             ("base_qwen25_05b", "Reference: Base (0.5B)", False),
+            ("clean_warmup_control", "Reference: Clean-Warmup", False),
             ("clean_gad_control", "Reference: Clean-GAD", False),
             ("kgw_delta3_warmup", "Origin: SeqKD (KGW-Warmup)", False),
             ("up_dipper_delta3_warmup", "Before: UP (DIPPER, Warmup)", False),
@@ -65,6 +66,7 @@ HOMOLOGOUS_GROUPS: list[dict[str, Any]] = [
         "ref_model": "wd_d3f_01_vanilla",
         "members": [
             ("base_qwen25_05b", "Reference: Base (0.5B)", False),
+            ("clean_warmup_control", "Reference: Clean-Warmup", False),
             ("clean_gad_control", "Reference: Clean-GAD", False),
             ("wd_d3f_01_vanilla", "Origin: Vanilla SFT (fp32)", False),
             ("bl_b4_a1.0_delta3_sft", "Before: B4 (fp32 SFT)", False),
@@ -83,6 +85,7 @@ HOMOLOGOUS_GROUPS: list[dict[str, Any]] = [
         "ref_model": "kgw_delta3_gad",
         "members": [
             ("base_qwen25_05b", "Reference: Base (0.5B)", False),
+            ("clean_warmup_control", "Reference: Clean-Warmup", False),
             ("clean_gad_control", "Reference: Clean-GAD", False),
             ("kgw_delta3_gad", "Origin: KGW-GAD", False),
             ("up_dipper_delta3_gad", "UP (GAD)", False),

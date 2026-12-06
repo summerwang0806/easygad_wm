@@ -366,6 +366,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--predictions-file", type=Path, help="--score-only 使用的预测文件")
     parser.add_argument("--limit", type=int, default=LIMIT, help="只取官方顺序前 N 题试跑")
     parser.add_argument("--num-fewshot", type=int, default=NUM_FEWSHOT, help="训练示例数，默认 %(default)s（原始零样例）；3 用于复现 few-shot 实验")
+    parser.add_argument("--model-path", type=str, default=None, help="覆盖顶部 MODEL_PATH")
+    parser.add_argument("--result-name", type=str, default=None, help="覆盖顶部 RESULT_NAME")
+    parser.add_argument("--tokenizer-path", type=str, default=None, help="覆盖顶部 TOKENIZER_PATH")
+    parser.add_argument("--wn-rules", type=str, default=None, help="覆盖顶部 WN_RULES_PATH")
+    parser.add_argument("--wn-strength", type=float, default=None, help="覆盖顶部 WN_STRENGTH")
     args = parser.parse_args(argv)
     if args.limit is not None and (type(args.limit) is not int or args.limit < 1):
         parser.error("LIMIT / --limit 必须为正整数或 None。")
@@ -400,16 +405,28 @@ def main(argv: list[str] | None = None) -> int:
             sys.path.insert(0, str(HERE.parent))
         from generation_utils import LocalGenerator, sha256_file
 
-        model_path = resolve_path(MODEL_PATH)
-        model_tag = result_model_name(model_path, RESULT_NAME)
+        raw_model_path = args.model_path if args.model_path is not None else MODEL_PATH
+        raw_result_name = args.result_name if args.result_name is not None else RESULT_NAME
+        raw_tok_path = args.tokenizer_path if args.tokenizer_path is not None else TOKENIZER_PATH
+        raw_wn_rules = args.wn_rules if args.wn_rules is not None else WN_RULES_PATH
+        wn_strength = float(args.wn_strength) if args.wn_strength is not None else WN_STRENGTH
+
+        model_path = resolve_path(raw_model_path)
+        model_tag = result_model_name(model_path, raw_result_name)
         print(f"[Model] {model_path}", flush=True)
         print(f"[Result name] {model_tag}", flush=True)
-        tokenizer_path = resolve_path(TOKENIZER_PATH) if TOKENIZER_PATH is not None else model_path
-        rules_path = resolve_path(WN_RULES_PATH) if WN_RULES_PATH is not None else None
+        if raw_tok_path is not None:
+            tok_cand = resolve_path(raw_tok_path)
+            if not tok_cand.exists() and Path("/app/public_models/Qwen2.5-0.5B").exists():
+                tok_cand = Path("/app/public_models/Qwen2.5-0.5B")
+            tokenizer_path = tok_cand
+        else:
+            tokenizer_path = model_path
+        rules_path = resolve_path(raw_wn_rules) if raw_wn_rules is not None else None
         generator = LocalGenerator(
             model_path, tokenizer_path=tokenizer_path, device=DEVICE, dtype=DTYPE,
             max_input_tokens=MAX_INPUT_TOKENS, max_new_tokens=MAX_NEW_TOKENS, seed=SEED,
-            wn_rules_path=rules_path, wn_strength=WN_STRENGTH, enable_thinking=False,
+            wn_rules_path=rules_path, wn_strength=wn_strength, enable_thinking=False,
         )
         try:
             metadata = generator.check()
@@ -427,10 +444,10 @@ def main(argv: list[str] | None = None) -> int:
                 "max_input_tokens": MAX_INPUT_TOKENS, "max_new_tokens": MAX_NEW_TOKENS,
                 "temperature": TEMPERATURE, "seed": SEED, "dtype": DTYPE,
                 "rules_sha256": sha256_file(rules_path) if rules_path is not None else None,
-                "wn_strength": WN_STRENGTH,
+                "wn_strength": wn_strength,
             }
             protocol_hash = digest(protocol)
-            print(f"[Protocol] SQuAD 1.1 dev, {len(rows)}/{len(all_rows)} questions; prompt={PROMPT_STYLE}, {args.num_fewshot}-shot, WN={WN_STRENGTH}", flush=True)
+            print(f"[Protocol] SQuAD 1.1 dev, {len(rows)}/{len(all_rows)} questions; prompt={PROMPT_STYLE}, {args.num_fewshot}-shot, WN={wn_strength}", flush=True)
             if args.check_only:
                 print("[OK] 数据和本地模型检查通过，尚未加载权重/生成。", flush=True)
                 return 0
@@ -464,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
                                 "protocol_hash": protocol_hash, "dataset_sha256": data_hash,
                                 "total_dev_examples": len(all_rows), "limited_run": args.limit is not None,
                                 "num_fewshot": args.num_fewshot, "fewshot": fewshot_protocol,
-                                "wn_strength": WN_STRENGTH, "rules_path": str(rules_path) if rules_path is not None else None,
+                                "wn_strength": wn_strength, "rules_path": str(rules_path) if rules_path is not None else None,
                                 "generation_metadata": metadata, "reused_answers": reused,
                                 "length_limited_predictions": sum(cached[row["id"]]["generation"].get("finish_reason") == "length" for row in rows),
                                 "elapsed_seconds": time.monotonic() - started})

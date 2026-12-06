@@ -62,6 +62,11 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
         "group": "control",
         "label": "Base 0.5B",
     },
+    "clean_warmup_control": {
+        "path": "/app/wwx/EasyGAD/checkpoints/gad_05b_cleanwarmup_cleangad_control/warmup/global_step_1813/actor/huggingface",
+        "group": "control",
+        "label": "Clean-Warmup",
+    },
     "clean_gad_control": {
         "path": "/app/wwx/EasyGAD/checkpoints/gad_05b_cleanwarmup_cleangad_control/gad/global_step_1813/actor/huggingface",
         "group": "control",
@@ -1347,6 +1352,7 @@ def main() -> None:
             "bl_npo_s200_b0.1_delta3_warmup",
             "bl_prune_10pct_delta3_warmup",
             "bl_prune_20pct_delta3_warmup",
+            "clean_warmup_control",
             "clean_gad_control",
             "base_qwen25_05b",
         ]
