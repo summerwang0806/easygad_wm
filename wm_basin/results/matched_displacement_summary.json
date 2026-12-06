@@ -1,0 +1,351 @@
+{
+  "groups": {
+    "verl_sft": {
+      "title": "Group A: verl SFT & Post-Distillation (Ref = SeqKD / kgw_delta3_warmup)",
+      "ref_model": "kgw_delta3_warmup",
+      "axes_meta": {
+        "norm_task": 1.3621426168921145,
+        "norm_total": 1.136466623607195,
+        "norm_wm": 1.0899130107207902,
+        "proj_total_on_task": 0.32194100534176756,
+        "ortho_dot": 3.367328661929995e-09
+      },
+      "models": [
+        {
+          "model": "base_qwen25_05b",
+          "role": "Reference: Base (0.5B)",
+          "separate_stack": false,
+          "total_l2": 1.136466623607195,
+          "along_wm": -1.0899130228564444,
+          "along_over_total_pct": 95.90365438071666,
+          "escape_ratio_pct": 100.00000111345165,
+          "along_task": -0.32194101313893436,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "clean_gad_control",
+          "role": "Reference: Clean-GAD",
+          "separate_stack": false,
+          "total_l2": 1.506628609951573,
+          "along_wm": -1.0899130183535297,
+          "along_over_total_pct": 72.34118688271572,
+          "escape_ratio_pct": 100.00000070030724,
+          "along_task": 1.0402016364592996,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "kgw_delta3_warmup",
+          "role": "Origin: SeqKD (KGW-Warmup)",
+          "separate_stack": false,
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "up_dipper_delta3_warmup",
+          "role": "Before: UP (DIPPER, Warmup)",
+          "separate_stack": false,
+          "total_l2": 1.42207553365197,
+          "along_wm": -0.798364902098305,
+          "along_over_total_pct": 56.14082256573665,
+          "escape_ratio_pct": 73.2503322967329,
+          "along_task": -0.13816916123065956,
+          "orthogonal_l2": 1.168683699464451
+        },
+        {
+          "model": "tp_delta3_warmup",
+          "role": "Before: TP (Warmup)",
+          "separate_stack": false,
+          "total_l2": 1.2812351244127467,
+          "along_wm": -0.7655662633089693,
+          "along_over_total_pct": 59.752206969807055,
+          "escape_ratio_pct": 70.24104270511266,
+          "along_task": -0.13502266832124266,
+          "orthogonal_l2": 1.0184501065597176
+        },
+        {
+          "model": "wn_delta3_warmup_s2.5",
+          "role": "After: WN (SFT, bare weights = SeqKD)",
+          "separate_stack": false,
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "bl_npo_s200_b0.1_delta3_warmup",
+          "role": "After: NPO (from SeqKD)",
+          "separate_stack": false,
+          "total_l2": 1.1223772748749716,
+          "along_wm": -0.030924879800707326,
+          "along_over_total_pct": 2.7553016702117596,
+          "escape_ratio_pct": 2.837371377029056,
+          "along_task": -0.0458606116986104,
+          "orthogonal_l2": 1.1210134714889508
+        },
+        {
+          "model": "kgw_delta3_gad",
+          "role": "After: GAD RL alignment (from SeqKD)",
+          "separate_stack": false,
+          "total_l2": 0.895727453260824,
+          "along_wm": -0.008942225349135685,
+          "along_over_total_pct": 0.9983198925724819,
+          "escape_ratio_pct": 0.8204531243481478,
+          "along_task": 0.011025183183597234,
+          "orthogonal_l2": 0.895614957705986
+        },
+        {
+          "model": "bl_prune_10pct_delta3_warmup",
+          "role": "After: Unstructured Pruning 10% (from SeqKD)",
+          "separate_stack": false,
+          "total_l2": 7.740229542989466,
+          "along_wm": -0.00015930890484659293,
+          "along_over_total_pct": 0.0020581935453178298,
+          "escape_ratio_pct": 0.014616662364754915,
+          "along_task": -7.117689644595195e-05,
+          "orthogonal_l2": 7.740229541022763
+        },
+        {
+          "model": "bl_prune_20pct_delta3_warmup",
+          "role": "After: Unstructured Pruning 20% (from SeqKD)",
+          "separate_stack": false,
+          "total_l2": 22.066928829444265,
+          "along_wm": -0.000366594936746205,
+          "along_over_total_pct": 0.0016612866229805906,
+          "escape_ratio_pct": 0.03363524732159729,
+          "along_task": 0.0010413791456101715,
+          "orthogonal_l2": 22.066928801826865
+        },
+        {
+          "model": "bl_label_smoothing_eps0.1_delta3",
+          "role": "During: Label Smoothing (eps=0.1) [separate stack]",
+          "separate_stack": true,
+          "total_l2": 4.525727960006753,
+          "along_wm": -0.3896217145500206,
+          "along_over_total_pct": 8.609039650483968,
+          "escape_ratio_pct": null,
+          "along_task": 0.0073453272024235116,
+          "orthogonal_l2": 4.5089194419180165
+        }
+      ]
+    },
+    "fp32_sft": {
+      "title": "Group B: fp32 Warmup SFT Stack (Ref = Vanilla SFT / wd_d3f_01_vanilla)",
+      "ref_model": "wd_d3f_01_vanilla",
+      "axes_meta": {
+        "norm_task": 1.3621426168921145,
+        "norm_total": 1.165492866387497,
+        "norm_wm": 1.122769195843954,
+        "proj_total_on_task": 0.31267067196282605,
+        "ortho_dot": 6.148714585697163e-09
+      },
+      "models": [
+        {
+          "model": "base_qwen25_05b",
+          "role": "Reference: Base (0.5B)",
+          "separate_stack": false,
+          "total_l2": 1.165492866387497,
+          "along_wm": -1.1227691633702925,
+          "along_over_total_pct": 96.33428017885439,
+          "escape_ratio_pct": 99.99999710771709,
+          "along_task": -0.312670679533063,
+          "orthogonal_l2": 0.000271192275170517
+        },
+        {
+          "model": "clean_gad_control",
+          "role": "Reference: Clean-GAD",
+          "separate_stack": false,
+          "total_l2": 1.5368806185543882,
+          "along_wm": -1.1227691550710162,
+          "along_over_total_pct": 73.05506631524243,
+          "escape_ratio_pct": 99.9999963685379,
+          "along_task": 1.0494719700651711,
+          "orthogonal_l2": 0.00021013510844450605
+        },
+        {
+          "model": "wd_d3f_01_vanilla",
+          "role": "Origin: Vanilla SFT (fp32)",
+          "separate_stack": false,
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "bl_b4_a1.0_delta3_sft",
+          "role": "Before: B4 (fp32 SFT)",
+          "separate_stack": false,
+          "total_l2": 0.9107188367492799,
+          "along_wm": -0.41930551022648277,
+          "along_over_total_pct": 46.041159280635064,
+          "escape_ratio_pct": 37.34565499112243,
+          "along_task": -0.029321030722811135,
+          "orthogonal_l2": 0.8079182915747251
+        },
+        {
+          "model": "bl_sira_p25_delta3_sft",
+          "role": "Before: SIRA (fp32 SFT)",
+          "separate_stack": false,
+          "total_l2": 0.7897756565626867,
+          "along_wm": -0.2852074450516683,
+          "along_over_total_pct": 36.112463416885596,
+          "escape_ratio_pct": 25.402143744893703,
+          "along_task": -0.017828914798257062,
+          "orthogonal_l2": 0.7362638323204793
+        },
+        {
+          "model": "wd_r3_dual_conf_reg",
+          "role": "Ours (SFT): Dual ConfReg+Curv",
+          "separate_stack": false,
+          "total_l2": 1.3280150846681078,
+          "along_wm": -0.8921962152966141,
+          "along_over_total_pct": 67.18268682313862,
+          "escape_ratio_pct": 79.46390216254332,
+          "along_task": -0.2361011283571434,
+          "orthogonal_l2": 0.9549168737146303
+        },
+        {
+          "model": "wd_r3_abl_pure_conf_reg",
+          "role": "Abl: Pure ConfReg (no Curv)",
+          "separate_stack": false,
+          "total_l2": 1.1892851580405714,
+          "along_wm": -0.8549507753647616,
+          "along_over_total_pct": 71.88778650642134,
+          "escape_ratio_pct": 76.14661842607102,
+          "along_task": -0.21705761162634182,
+          "orthogonal_l2": 0.7977119480575982
+        },
+        {
+          "model": "wd_r3_abl_no_bias_gate",
+          "role": "Abl: No Bias Gate (u_t only)",
+          "separate_stack": false,
+          "total_l2": 1.1869720606108043,
+          "along_wm": -0.8513078541758807,
+          "along_over_total_pct": 71.72096820356546,
+          "escape_ratio_pct": 75.82215982831418,
+          "along_task": -0.23528285531115534,
+          "orthogonal_l2": 0.7929814550705119
+        },
+        {
+          "model": "wd_r3_abl_no_u_gate",
+          "role": "Abl: Hard Bias Gate (no u_t)",
+          "separate_stack": false,
+          "total_l2": 1.3063702738329568,
+          "along_wm": -1.0021269737811829,
+          "along_over_total_pct": 76.71079125529177,
+          "escape_ratio_pct": 89.25494015071479,
+          "along_task": -0.2587936842057115,
+          "orthogonal_l2": 0.7971014049603711
+        },
+        {
+          "model": "wd_r3_dual_adaptive_poe",
+          "role": "Abl: Dual AdaptivePoE+Curv",
+          "separate_stack": false,
+          "total_l2": 1.1477157923125305,
+          "along_wm": -0.5949428090206393,
+          "along_over_total_pct": 51.83711969510241,
+          "escape_ratio_pct": 52.98887885621386,
+          "along_task": -0.12395705839263466,
+          "orthogonal_l2": 0.9736165783268358
+        },
+        {
+          "model": "bl_label_smoothing_eps0.1_delta3",
+          "role": "During: Label Smoothing (eps=0.1) [separate stack]",
+          "separate_stack": true,
+          "total_l2": 4.487092888927762,
+          "along_wm": -0.2554285966042243,
+          "along_over_total_pct": 5.692518584460631,
+          "escape_ratio_pct": null,
+          "along_task": 0.01661566080829485,
+          "orthogonal_l2": 4.479786015617129
+        }
+      ]
+    },
+    "verl_gad": {
+      "title": "Group C: verl GAD Variants (Ref = KGW-GAD / kgw_delta3_gad)",
+      "ref_model": "kgw_delta3_gad",
+      "axes_meta": {
+        "norm_task": 1.3621426168921145,
+        "norm_total": 1.4427371481193736,
+        "norm_wm": 1.4037891588071654,
+        "proj_total_on_task": 0.33296618825976093,
+        "ortho_dot": 1.497864756019663e-08
+      },
+      "models": [
+        {
+          "model": "base_qwen25_05b",
+          "role": "Reference: Base (0.5B)",
+          "separate_stack": false,
+          "total_l2": 1.4427371481193736,
+          "along_wm": -1.4037891753019767,
+          "along_over_total_pct": 97.30041103688457,
+          "escape_ratio_pct": 100.00000117502057,
+          "along_task": -0.332966196322532,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "clean_gad_control",
+          "role": "Reference: Clean-GAD",
+          "separate_stack": false,
+          "total_l2": 1.7406401458348117,
+          "along_wm": -1.4037891549648958,
+          "along_over_total_pct": 80.64786729893777,
+          "escape_ratio_pct": 99.99999972629297,
+          "along_task": 1.0291764532757015,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "kgw_delta3_gad",
+          "role": "Origin: KGW-GAD",
+          "separate_stack": false,
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "up_dipper_delta3_gad",
+          "role": "UP (GAD)",
+          "separate_stack": false,
+          "total_l2": 1.9001199733847915,
+          "along_wm": -1.183013378917868,
+          "along_over_total_pct": 62.259930714295855,
+          "escape_ratio_pct": 84.27286758099086,
+          "along_task": -0.14548967195836743,
+          "orthogonal_l2": 1.4797864757831098
+        },
+        {
+          "model": "tp_delta3_gad",
+          "role": "TP (GAD)",
+          "separate_stack": false,
+          "total_l2": 1.7919304528448796,
+          "along_wm": -1.1602463868934545,
+          "along_over_total_pct": 64.74840499816499,
+          "escape_ratio_pct": 82.65104340023147,
+          "along_task": -0.14474279896557848,
+          "orthogonal_l2": 1.357900066897837
+        },
+        {
+          "model": "wn_delta3_gad_s2.5",
+          "role": "WN (GAD, bare weights = KGW-GAD)",
+          "separate_stack": false,
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        }
+      ]
+    }
+  }
+}
