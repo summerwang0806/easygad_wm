@@ -66,12 +66,28 @@ print(mod.resolve_checkpoint_path(mod.DEFAULT_MODELS['${m}']['path']))
   fi
 
   echo "--- [lm_eval] ${m} (${CKPT}) ---"
-  lm_eval \
+  python - \
     --model hf \
     --model_args "pretrained=${CKPT},dtype=bfloat16,trust_remote_code=True" \
     --tasks arc_easy,hellaswag,piqa,boolq,lambada_openai \
     --batch_size auto \
-    --output_path "${OUT_ROOT}/${m}"
+    --output_path "${OUT_ROOT}/${m}" <<'PY'
+import sys
+from transformers import PreTrainedModel
+
+_orig_fp = PreTrainedModel.from_pretrained.__func__
+
+@classmethod
+def _compat_from_pretrained(cls, *args, **kwargs):
+    if "dtype" in kwargs and "torch_dtype" not in kwargs:
+        kwargs["torch_dtype"] = kwargs.pop("dtype")
+    return _orig_fp(cls, *args, **kwargs)
+
+PreTrainedModel.from_pretrained = _compat_from_pretrained
+
+from lm_eval.__main__ import cli_evaluate
+sys.exit(cli_evaluate())
+PY
 done
 
 python - <<'PY'

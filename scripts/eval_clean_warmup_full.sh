@@ -9,6 +9,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 GPU_MEM_UTIL="${1:-0.25}"
 EVAL_BS="${2:-12}"
+GRAD_BS="${3:-3}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -43,7 +44,7 @@ python wm_basin/09_audit_multi_window.py \
   --suspect-name clean_warmup_control \
   --suspect-model "${CKPT}" \
   --gpu-memory-utilization "${GPU_MEM_UTIL}" \
-  --batch-size 6 \
+  --batch-size "${GRAD_BS}" \
   --gen-chunk-windows 10
 
 echo "=== [Clean-Warmup 2/6] Refresh mw100_summary ==="
