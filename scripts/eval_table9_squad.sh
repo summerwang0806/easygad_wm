@@ -61,7 +61,7 @@ from pathlib import Path
 res_dir = Path("down/SQuAD/results")
 rows = []
 if res_dir.is_dir():
-    for sf in sorted(res_dir.glob("*/summary.json")):
+    for sf in sorted(set(res_dir.glob("*/summary.json")) | set(res_dir.glob("*/runs/*/summary.json"))):
         d = json.loads(sf.read_text(encoding="utf-8"))
         if d.get("limited_run"):
             continue
