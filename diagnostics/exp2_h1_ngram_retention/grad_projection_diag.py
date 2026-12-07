@@ -88,6 +88,12 @@ def main(argv: list[str] | None = None) -> None:
     model, tokenizer = load_model_and_tokenizer(eval_path, grad_checkpointing=True, device=device)
     model.eval()
     name_to_param = dict(model.named_parameters())
+    # Keep unit axes on GPU in bfloat16 (~1.9 GB total) so inner products run in ~2ms instead of CPU copy
+    axis_dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    u_wm_dev = {k: u_wm[k].to(device=device, dtype=axis_dtype) for k in param_keys}
+    u_task_dev = {k: u_task[k].to(device=device, dtype=axis_dtype) for k in param_keys}
+    del u_wm, u_task
+    gc.collect()
 
     results: list[dict[str, Any]] = []
     for spec in args.strata:
@@ -138,11 +144,11 @@ def main(argv: list[str] | None = None) -> None:
                     g = name_to_param[k].grad
                     if g is None:
                         continue
-                    g_cpu = g.detach().float().cpu().reshape(-1).double()
-                    sq_norm += float(torch.dot(g_cpu, g_cpu).item())
+                    gf = g.detach().float()
+                    sq_norm += float(torch.sum(gf * gf).item())
                     # Descent direction is -g
-                    dot_wm -= float(torch.dot(g_cpu, u_wm[k].reshape(-1).double()).item())
-                    dot_task -= float(torch.dot(g_cpu, u_task[k].reshape(-1).double()).item())
+                    dot_wm -= float(torch.sum(gf * u_wm_dev[k].float()).item())
+                    dot_task -= float(torch.sum(gf * u_task_dev[k].float()).item())
 
             gnorm = math.sqrt(max(sq_norm, 1e-24))
             push_wm_list.append(dot_wm)
@@ -150,6 +156,8 @@ def main(argv: list[str] | None = None) -> None:
             cos_wm_list.append(dot_wm / gnorm)
             cos_task_list.append(dot_task / gnorm)
             gnorm_list.append(gnorm)
+            if (b_idx + 1) % 32 == 0 or (b_idx + 1) == args.num_batches:
+                print(f"  [{sname}] {b_idx + 1}/{args.num_batches} batches ({time.time() - t0:.1f}s)", flush=True)
 
         rec = {
             "stratum": sname,
