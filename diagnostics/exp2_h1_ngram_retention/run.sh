@@ -39,12 +39,15 @@ STRATA_DIR="${STRATA_DIR:-diagnostics/data/h1_strata}"
 CKPT_ROOT="${CKPT_ROOT:-diagnostics/checkpoints/exp_h1}"
 OUT_DIR="${OUT_DIR:-diagnostics/results/exp_h1}"
 SEEDS="${SEEDS:-42}"
+RUN_RETENTION="${RUN_RETENTION:-1}"
 RUN_GRAD_DIAG="${RUN_GRAD_DIAG:-1}"
 RUN_STRATIFIED_TRAIN="${RUN_STRATIFIED_TRAIN:-1}"
 STRATA_EPOCHS="${STRATA_EPOCHS:-1}"
 GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.55}"
 EVAL_BS="${EVAL_BS:-16}"
 GRAD_BS="${GRAD_BS:-6}"
+MICRO_BS="${MICRO_BS:-2}"
+SKIP_PPL="${SKIP_PPL:-0}"
 RADIUS_2D="${RADIUS_2D:-8.422735}"
 RADIUS_1D="${RADIUS_1D:-11.230313}"
 LMEVAL_FEWSHOT="${LMEVAL_FEWSHOT:-0}"
@@ -62,19 +65,23 @@ exec > >(tee -a "${LOG_FILE}") 2>&1
 
 echo "=== [Exp H1] Started $(date -Iseconds) | GPU=${CUDA_VISIBLE_DEVICES:-<all>} ==="
 
-echo "--- [H1.1] Retention stats (n=1,2,3), KGW greenlist breakdown & UP tertile stratification ---"
-CLEAN_ARG=()
-if [ -f "${CLEAN_UP}" ]; then
-  CLEAN_ARG=(--clean-control-parquet "${CLEAN_UP}")
+if [ "${RUN_RETENTION}" = "1" ]; then
+  echo "--- [H1.1] Retention stats (n=1,2,3), KGW greenlist breakdown & UP tertile stratification ---"
+  CLEAN_ARG=()
+  if [ -f "${CLEAN_UP}" ]; then
+    CLEAN_ARG=(--clean-control-parquet "${CLEAN_UP}")
+  fi
+  python diagnostics/exp2_h1_ngram_retention/analyze_retention.py \
+    --orig-parquet "${ORIG_KGW}" \
+    --targets "up_dipper=${UP_KGW}" "tp_student=${TP_KGW}" \
+    --stratify-tag up_dipper \
+    --strata-out-dir "${STRATA_DIR}" \
+    --seed 42 \
+    --out-dir "${OUT_DIR}" \
+    "${CLEAN_ARG[@]}"
+else
+  echo "[SKIP H1.1] RUN_RETENTION=0 (reusing existing strata in ${STRATA_DIR})"
 fi
-python diagnostics/exp2_h1_ngram_retention/analyze_retention.py \
-  --orig-parquet "${ORIG_KGW}" \
-  --targets "up_dipper=${UP_KGW}" "tp_student=${TP_KGW}" \
-  --stratify-tag up_dipper \
-  --strata-out-dir "${STRATA_DIR}" \
-  --seed 42 \
-  --out-dir "${OUT_DIR}" \
-  "${CLEAN_ARG[@]}"
 
 if [ "${RUN_GRAD_DIAG}" = "1" ]; then
   echo "--- [H1.2] Gradient projection diagnostic along homologous u_wm & u_task ---"
@@ -123,7 +130,7 @@ if [ "${RUN_STRATIFIED_TRAIN}" = "1" ]; then
           --output-dir "${RUN_DIR}" \
           --epochs "${STRATA_EPOCHS}" \
           --batch-size 8 \
-          --micro-batch-size 2 \
+          --micro-batch-size "${MICRO_BS}" \
           --lr 1e-6 \
           --weight-decay 0.01 \
           --grad-clip 0.2 \
@@ -133,6 +140,8 @@ if [ "${RUN_STRATIFIED_TRAIN}" = "1" ]; then
       fi
 
       echo "--- [H1 Eval] ${MODEL_NAME} ---"
+      EXTRA_EVAL=()
+      [ "${SKIP_PPL}" = "1" ] && EXTRA_EVAL+=(--skip-ppl)
       python diagnostics/common/eval_suite.py \
         --model-name "${MODEL_NAME}" \
         --model-path "${HF_DIR}" \
@@ -154,7 +163,8 @@ if [ "${RUN_STRATIFIED_TRAIN}" = "1" ]; then
         --run-all-detectors \
         --run-displacement \
         --run-dolly-quality \
-        --run-lmeval
+        --run-lmeval \
+        "${EXTRA_EVAL[@]}"
     done
   done
 

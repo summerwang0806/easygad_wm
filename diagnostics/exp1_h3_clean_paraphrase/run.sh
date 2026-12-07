@@ -49,6 +49,8 @@ SKIP_EVAL="${SKIP_EVAL:-0}"
 GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.55}"
 EVAL_BS="${EVAL_BS:-16}"
 GRAD_BS="${GRAD_BS:-6}"
+MICRO_BS="${MICRO_BS:-2}"
+SKIP_PPL="${SKIP_PPL:-0}"
 RADIUS_2D="${RADIUS_2D:-8.422735}"
 RADIUS_1D="${RADIUS_1D:-11.230313}"
 LMEVAL_FEWSHOT="${LMEVAL_FEWSHOT:-0}"
@@ -108,7 +110,7 @@ for ARM in ${ARMS}; do
           --output-dir "${RUN_DIR}" \
           --epochs 1 \
           --batch-size 8 \
-          --micro-batch-size 2 \
+          --micro-batch-size "${MICRO_BS}" \
           --lr 1e-6 \
           --weight-decay 0.01 \
           --grad-clip 0.2 \
@@ -124,6 +126,9 @@ for ARM in ${ARMS}; do
       EXTRA_EVAL=()
       if [ "${RUN_BASIN_SCAN}" = "1" ]; then
         EXTRA_EVAL+=(--run-basin-scan)
+      fi
+      if [ "${SKIP_PPL}" = "1" ]; then
+        EXTRA_EVAL+=(--skip-ppl)
       fi
       python diagnostics/common/eval_suite.py \
         --model-name "${MODEL_NAME}" \
