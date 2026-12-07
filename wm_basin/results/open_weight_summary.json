@@ -1,7 +1,9 @@
 {
   "config": {
     "work_dir": "wm_basin_work",
-    "models": null,
+    "models": [
+      "clean_warmup_control"
+    ],
     "teacher_model": "/app/public_models/Qwen2.5-14B-Instruct",
     "orig_traces": null,
     "train_parquet": "/shared/wwx/EasyGAD/data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet",
@@ -11,10 +13,11 @@
     "train_per_window": 16,
     "max_prompt_tokens": 512,
     "max_response_tokens": 256,
-    "batch_size": 32,
+    "batch_size": 12,
     "hash_key": 15485863,
     "gamma": 0.5,
-    "out_dir": "wm_basin/results"
+    "out_dir": "wm_basin/results",
+    "merge_existing": true
   },
   "results": [
     {
@@ -39,6 +42,30 @@
         "neg_log10_p": 2.3148,
         "unique_green": 58570,
         "unique_total": 116258
+      }
+    },
+    {
+      "model": "clean_warmup_control",
+      "label": "Clean-Warmup",
+      "orig": {
+        "num_windows": 63,
+        "tpr_5pct": 0.0,
+        "tpr_1pct": 0.0,
+        "tpr_01pct": 0.0,
+        "center_z": 0.4253,
+        "neg_log10_p": 0.4745,
+        "unique_green": 21454,
+        "unique_total": 42820
+      },
+      "train": {
+        "num_windows": 100,
+        "tpr_5pct": 1.0,
+        "tpr_1pct": 0.0,
+        "tpr_01pct": 0.0,
+        "center_z": 1.8877,
+        "neg_log10_p": 1.5296,
+        "unique_green": 57796,
+        "unique_total": 114952
       }
     },
     {

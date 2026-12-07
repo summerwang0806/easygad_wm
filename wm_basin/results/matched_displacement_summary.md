@@ -10,6 +10,7 @@
 | Model | Role | Total (`||Delta||_2`) | Along $w$ | Along / Total (%) | Escape % (`-Along w / ||Delta_wm||`) | Along Task | Orth. $L_2$ |
 |---|---|---:|---:|---:|---:|---:|---:|
 | `base_qwen25_05b` | Reference: Base (0.5B) | `1.1365` | `-1.0899` | `95.9%` | `+100.0%` | `-0.3219` | `0.0000` |
+| `clean_warmup_control` | Reference: Clean-Warmup | `1.2122` | `-0.9137` | `75.4%` | `+83.8%` | `+0.4560` | `0.6532` |
 | `clean_gad_control` | Reference: Clean-GAD | `1.5066` | `-1.0899` | `72.3%` | `+100.0%` | `+1.0402` | `0.0000` |
 | `kgw_delta3_warmup` | Origin: SeqKD (KGW-Warmup) | `0.0000` | `+0.0000` | `0.0%` | `-0.0%` | `+0.0000` | `0.0000` |
 | `up_dipper_delta3_warmup` | Before: UP (DIPPER, Warmup) | `1.4221` | `-0.7984` | `56.1%` | `+73.3%` | `-0.1382` | `1.1687` |
@@ -28,6 +29,7 @@
 | Model | Role | Total (`||Delta||_2`) | Along $w$ | Along / Total (%) | Escape % (`-Along w / ||Delta_wm||`) | Along Task | Orth. $L_2$ |
 |---|---|---:|---:|---:|---:|---:|---:|
 | `base_qwen25_05b` | Reference: Base (0.5B) | `1.1655` | `-1.1228` | `96.3%` | `+100.0%` | `-0.3127` | `0.0003` |
+| `clean_warmup_control` | Reference: Clean-Warmup | `1.2542` | `-0.9617` | `76.7%` | `+85.7%` | `+0.4653` | `0.6570` |
 | `clean_gad_control` | Reference: Clean-GAD | `1.5369` | `-1.1228` | `73.1%` | `+100.0%` | `+1.0495` | `0.0002` |
 | `wd_d3f_01_vanilla` | Origin: Vanilla SFT (fp32) | `0.0000` | `+0.0000` | `0.0%` | `-0.0%` | `+0.0000` | `0.0000` |
 | `bl_b4_a1.0_delta3_sft` | Before: B4 (fp32 SFT) | `0.9107` | `-0.4193` | `46.0%` | `+37.3%` | `-0.0293` | `0.8079` |
@@ -46,6 +48,7 @@
 | Model | Role | Total (`||Delta||_2`) | Along $w$ | Along / Total (%) | Escape % (`-Along w / ||Delta_wm||`) | Along Task | Orth. $L_2$ |
 |---|---|---:|---:|---:|---:|---:|---:|
 | `base_qwen25_05b` | Reference: Base (0.5B) | `1.4427` | `-1.4038` | `97.3%` | `+100.0%` | `-0.3330` | `0.0000` |
+| `clean_warmup_control` | Reference: Clean-Warmup | `1.5047` | `-1.2748` | `84.7%` | `+90.8%` | `+0.4450` | `0.6641` |
 | `clean_gad_control` | Reference: Clean-GAD | `1.7406` | `-1.4038` | `80.6%` | `+100.0%` | `+1.0292` | `0.0000` |
 | `kgw_delta3_gad` | Origin: KGW-GAD | `0.0000` | `+0.0000` | `0.0%` | `-0.0%` | `+0.0000` | `0.0000` |
 | `up_dipper_delta3_gad` | UP (GAD) | `1.9001` | `-1.1830` | `62.3%` | `+84.3%` | `-0.1455` | `1.4798` |
