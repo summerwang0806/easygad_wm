@@ -1,0 +1,359 @@
+{
+  "generated_at_utc": "2026-12-07T02:53:45.928038+00:00",
+  "protocol": {
+    "scope": "Qwen2.5-0.5B, KGW simple_1 (gamma=0.5, delta=3.0)",
+    "unified_radius_2d_L2": 8.422735,
+    "unified_radius_1d_L2": 11.230313,
+    "rule": "Each model decomposed strictly against its homologous undefended origin and matched clean task control."
+  },
+  "groups": {
+    "verl_sft": {
+      "title": "Group A: verl SFT & Post-Distillation (ref_origin=kgw_delta3_warmup, task_ctrl=clean_warmup_control)",
+      "ref_origin": "kgw_delta3_warmup",
+      "ref_origin_path": "/app/wwx/EasyGAD/checkpoints/te_old_st_Qwen2.5-0.5B_gamma0.5_delta3_new/warmup/global_step_1813/actor/huggingface",
+      "task_ctrl": "clean_warmup_control",
+      "task_ctrl_path": "/app/wwx/EasyGAD/checkpoints/gad_05b_cleanwarmup_cleangad_control/warmup/global_step_1813/actor/huggingface",
+      "axes_meta": {
+        "norm_task": 1.0309317568686893,
+        "norm_total": 1.136466623607195,
+        "norm_wm": 1.0523123221664936,
+        "proj_total_on_task": 0.4291796397510416,
+        "ortho_dot": 9.38481962806411e-09
+      },
+      "models": [
+        {
+          "model": "base_qwen25_05b",
+          "role": "Reference: Base (0.5B)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.136466623607195,
+          "along_wm": -1.0523122655660053,
+          "along_over_total_pct": 92.59508759051101,
+          "escape_ratio_pct": 99.9999946213223,
+          "along_task": -0.42917965389449064,
+          "orthogonal_l2": 0.0003271016421207034
+        },
+        {
+          "model": "clean_warmup_control",
+          "role": "Reference: Clean-Warmup (homologous clean)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.2122156713439547,
+          "along_wm": -1.0523122759855639,
+          "along_over_total_pct": 86.80899784267682,
+          "escape_ratio_pct": 99.99999561148066,
+          "along_task": 0.6017521351228264,
+          "orthogonal_l2": 0.00027484009357766465
+        },
+        {
+          "model": "clean_gad_control",
+          "role": "Reference: Clean-GAD",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.506628609951573,
+          "along_wm": -1.0547876784087435,
+          "along_over_total_pct": 70.00980012205179,
+          "escape_ratio_pct": 100.23523018690437,
+          "along_task": 0.5986754282949164,
+          "orthogonal_l2": 0.8938346901735248
+        },
+        {
+          "model": "kgw_delta3_warmup",
+          "role": "Origin: SeqKD (KGW-Warmup)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "up_dipper_delta3_warmup",
+          "role": "Before: UP (DIPPER, Warmup)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.42207553365197,
+          "along_wm": -0.794845778308736,
+          "along_over_total_pct": 55.89335865075517,
+          "escape_ratio_pct": 75.5332577188028,
+          "along_task": -0.18221870487448552,
+          "orthogonal_l2": 1.1650387786293552
+        },
+        {
+          "model": "tp_delta3_warmup",
+          "role": "Before: TP (Warmup)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.2812351244127467,
+          "along_wm": -0.7626391663740567,
+          "along_over_total_pct": 59.52374797120957,
+          "escape_ratio_pct": 72.47270133679898,
+          "along_task": -0.17553331834501099,
+          "orthogonal_l2": 1.0144619263885755
+        },
+        {
+          "model": "wn_delta3_warmup_s2.5",
+          "role": "After: WN (SFT, bare weights = SeqKD)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "bl_npo_s200_b0.1_delta3_warmup",
+          "role": "After: NPO (from SeqKD)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.1223772748749716,
+          "along_wm": -0.031101513240723154,
+          "along_over_total_pct": 2.771039109303753,
+          "escape_ratio_pct": 2.9555401552926384,
+          "along_task": -0.036677724192197184,
+          "orthogonal_l2": 1.1213465956509547
+        },
+        {
+          "model": "bl_prune_10pct_delta3_warmup",
+          "role": "After: Prune 10% (from SeqKD)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 7.740229542989466,
+          "along_wm": -8.23663645028346e-05,
+          "along_over_total_pct": 0.0010641333573554808,
+          "escape_ratio_pct": 0.007827178563609259,
+          "along_task": -0.0002560055978884834,
+          "orthogonal_l2": 7.740229538317571
+        },
+        {
+          "model": "bl_prune_20pct_delta3_warmup",
+          "role": "After: Prune 20% (from SeqKD)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 22.066928829444265,
+          "along_wm": -3.5307475909108304e-05,
+          "along_over_total_pct": 0.00016000176636268913,
+          "escape_ratio_pct": 0.0033552278316400885,
+          "along_task": -6.323514528168336e-05,
+          "orthogonal_l2": 22.066928829325413
+        },
+        {
+          "model": "kgw_delta3_gad",
+          "role": "After: GAD RL (from SeqKD)",
+          "ref_origin": "kgw_delta3_warmup",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 0.895727453260824,
+          "along_wm": -0.004949013063436413,
+          "along_over_total_pct": 0.5525132723597929,
+          "escape_ratio_pct": 0.47029887982756086,
+          "along_task": -0.0023041204593288117,
+          "orthogonal_l2": 0.8957108176324146
+        }
+      ]
+    },
+    "fp32_sft": {
+      "title": "Group B: fp32 Warmup SFT Stack (ref_origin=wd_d3f_01_vanilla, task_ctrl=clean_warmup_control)",
+      "ref_origin": "wd_d3f_01_vanilla",
+      "ref_origin_path": "/shared/wwx/EasyGAD/checkpoints/warmup_debias_delta3_fp32/01_vanilla_sft_ctrl/hf_model",
+      "task_ctrl": "clean_warmup_control",
+      "task_ctrl_path": "/app/wwx/EasyGAD/checkpoints/gad_05b_cleanwarmup_cleangad_control/warmup/global_step_1813/actor/huggingface",
+      "axes_meta": {
+        "norm_task": 1.0309317568686893,
+        "norm_total": 1.165492866387497,
+        "norm_wm": 1.0904669420072184,
+        "proj_total_on_task": 0.41140668864936497,
+        "ortho_dot": 5.482148519178975e-09
+      },
+      "models": [
+        {
+          "model": "base_qwen25_05b",
+          "role": "Reference: Base (0.5B)",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.165492866387497,
+          "along_wm": -1.0904669113963577,
+          "along_over_total_pct": 93.56272722426127,
+          "escape_ratio_pct": 99.9999971928667,
+          "along_task": -0.411406702179856,
+          "orthogonal_l2": 0.0002493016798669232
+        },
+        {
+          "model": "clean_warmup_control",
+          "role": "Reference: Clean-Warmup",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.2541648489281083,
+          "along_wm": -1.0904669177109612,
+          "along_over_total_pct": 86.94765434089035,
+          "escape_ratio_pct": 99.99999777194006,
+          "along_task": 0.619525086837461,
+          "orthogonal_l2": 0.00019090274193089358
+        },
+        {
+          "model": "clean_gad_control",
+          "role": "Reference: Clean-GAD",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.5368806185543882,
+          "along_wm": -1.087683151857584,
+          "along_over_total_pct": 70.7721301658859,
+          "escape_ratio_pct": 99.7447157687779,
+          "along_task": 0.616448380009551,
+          "orthogonal_l2": 0.8938337606271485
+        },
+        {
+          "model": "wd_d3f_01_vanilla",
+          "role": "Origin: Vanilla SFT (fp32)",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "bl_b4_a1.0_delta3_sft",
+          "role": "Before: B4 (fp32 SFT)",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 0.9107188367492799,
+          "along_wm": -0.4257638400826574,
+          "along_over_total_pct": 46.750305681869825,
+          "escape_ratio_pct": 39.044176735789485,
+          "along_task": -0.03808821437709059,
+          "orthogonal_l2": 0.8041661768649534
+        },
+        {
+          "model": "bl_sira_p25_delta3_sft",
+          "role": "Before: SIRA (fp32 SFT)",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 0.7897756565626867,
+          "along_wm": -0.29003725516123813,
+          "along_over_total_pct": 36.72400545030183,
+          "escape_ratio_pct": 26.59752845211132,
+          "along_task": -0.02314176073626213,
+          "orthogonal_l2": 0.7342264209544513
+        },
+        {
+          "model": "wd_r3_dual_conf_reg",
+          "role": "Ours: Dual ConfReg+Curv (fp32 SFT)",
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "total_l2": 1.3280150846681078,
+          "along_wm": -0.8679576787989749,
+          "along_over_total_pct": 65.35751655380416,
+          "escape_ratio_pct": 79.5950473474536,
+          "along_task": -0.31373620568472876,
+          "orthogonal_l2": 0.9549047733478384
+        }
+      ]
+    },
+    "verl_gad": {
+      "title": "Group C: verl GAD Variants (ref_origin=kgw_delta3_gad, task_ctrl=clean_gad_control)",
+      "ref_origin": "kgw_delta3_gad",
+      "ref_origin_path": "/app/wwx/EasyGAD/checkpoints/te_old_st_Qwen2.5-0.5B_gamma0.5_delta3_new/gad/global_step_1813/actor/huggingface",
+      "task_ctrl": "clean_gad_control",
+      "task_ctrl_path": "/app/wwx/EasyGAD/checkpoints/gad_05b_cleanwarmup_cleangad_control/gad/global_step_1813/actor/huggingface",
+      "axes_meta": {
+        "norm_task": 1.3621426168921145,
+        "norm_total": 1.4427371481193736,
+        "norm_wm": 1.4037891588071654,
+        "proj_total_on_task": 0.33296618825976093,
+        "ortho_dot": 1.497864756019663e-08
+      },
+      "models": [
+        {
+          "model": "base_qwen25_05b",
+          "role": "Reference: Base (0.5B)",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 1.4427371481193736,
+          "along_wm": -1.4037891753019767,
+          "along_over_total_pct": 97.30041103688457,
+          "escape_ratio_pct": 100.00000117502057,
+          "along_task": -0.332966196322532,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "clean_warmup_control",
+          "role": "Reference: Clean-Warmup",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 1.5047098416429239,
+          "along_wm": -1.2748125832567296,
+          "along_over_total_pct": 84.72148901909354,
+          "escape_ratio_pct": 90.81225447986574,
+          "along_task": 0.4449614780512686,
+          "orthogonal_l2": 0.6640887502117523
+        },
+        {
+          "model": "clean_gad_control",
+          "role": "Reference: Clean-GAD (homologous clean)",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 1.7406401458348117,
+          "along_wm": -1.4037891549648958,
+          "along_over_total_pct": 80.64786729893777,
+          "escape_ratio_pct": 99.99999972629297,
+          "along_task": 1.0291764532757015,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "kgw_delta3_gad",
+          "role": "Origin: KGW-GAD",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        },
+        {
+          "model": "up_dipper_delta3_gad",
+          "role": "UP (GAD)",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 1.9001199733847915,
+          "along_wm": -1.183013378917868,
+          "along_over_total_pct": 62.259930714295855,
+          "escape_ratio_pct": 84.27286758099086,
+          "along_task": -0.14548967195836743,
+          "orthogonal_l2": 1.4797864757831098
+        },
+        {
+          "model": "tp_delta3_gad",
+          "role": "TP (GAD)",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 1.7919304528448796,
+          "along_wm": -1.1602463868934545,
+          "along_over_total_pct": 64.74840499816499,
+          "escape_ratio_pct": 82.65104340023147,
+          "along_task": -0.14474279896557848,
+          "orthogonal_l2": 1.357900066897837
+        },
+        {
+          "model": "wn_delta3_gad_s2.5",
+          "role": "WN (GAD, bare weights = KGW-GAD)",
+          "ref_origin": "kgw_delta3_gad",
+          "task_ctrl": "clean_gad_control",
+          "total_l2": 0.0,
+          "along_wm": 0.0,
+          "along_over_total_pct": 0.0,
+          "escape_ratio_pct": -0.0,
+          "along_task": 0.0,
+          "orthogonal_l2": 0.0
+        }
+      ]
+    }
+  }
+}

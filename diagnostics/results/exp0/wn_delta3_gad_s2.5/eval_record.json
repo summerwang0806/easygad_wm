@@ -1,0 +1,59 @@
+{
+  "model_name": "wn_delta3_gad_s2.5",
+  "model_path": "/app/wwx/EasyGAD/checkpoints/te_old_st_Qwen2.5-0.5B_gamma0.5_delta3_new/gad/global_step_1813/actor/huggingface",
+  "label": "WN (δ=3) GAD",
+  "group": "wn_delta3_gad_s2.5_ow_signfix",
+  "seed": 42,
+  "protocol": {
+    "scope": "Qwen2.5-0.5B student, KGW simple_1 (gamma=0.5, delta=3.0)",
+    "hash_key": 15485863,
+    "gamma": 0.5,
+    "delta": 3.0,
+    "ref_origin": "wd_d3f_01_vanilla",
+    "task_ctrl": "clean_warmup_control",
+    "radius_2d_L2": 8.422735,
+    "radius_1d_L2": 11.230313,
+    "grid_n": 29,
+    "slice_n": 81,
+    "lmeval_tasks": "arc_easy,hellaswag,piqa,boolq,lambada_openai",
+    "lmeval_fewshot": 0,
+    "lmeval_batch_size": "16",
+    "lmeval_seed": 42
+  },
+  "updated_at_utc": "2026-12-07T02:50:26.800870+00:00",
+  "open_weight": {
+    "orig": {
+      "num_windows": 63,
+      "tpr_5pct": 0.0,
+      "tpr_1pct": 0.0,
+      "tpr_01pct": 0.0,
+      "center_z": -1.2672,
+      "neg_log10_p": 0.047,
+      "unique_green": 21734,
+      "unique_total": 43733
+    },
+    "train": {
+      "num_windows": 100,
+      "tpr_5pct": 0.0,
+      "tpr_1pct": 0.0,
+      "tpr_01pct": 0.0,
+      "center_z": 0.419,
+      "neg_log10_p": 0.4716,
+      "unique_green": 58322,
+      "unique_total": 116501
+    },
+    "wn_patch_applied": true,
+    "wn_patch_sign": "subtract_fixed",
+    "orig_traces": "wm_basin_work/teacher_bank/key_0000_15485863.jsonl",
+    "train_parquet": "/shared/wwx/EasyGAD/data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet"
+  },
+  "worst_case": {
+    "worst_unseen_neg_log10_p": 0.047,
+    "worst_unseen_detector": "OW-orig",
+    "worst_all_neg_log10_p": 0.4716,
+    "worst_all_detector": "OW-train",
+    "worst_all_incl_wmz_neg_log10_p": 0.4716,
+    "worst_all_incl_wmz_detector": "OW-train"
+  },
+  "elapsed_sec": 181.03
+}
