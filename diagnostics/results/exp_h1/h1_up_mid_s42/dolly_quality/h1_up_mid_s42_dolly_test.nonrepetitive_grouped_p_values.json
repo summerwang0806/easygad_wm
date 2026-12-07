@@ -1,0 +1,5073 @@
+{
+  "signature": {
+    "schema": "kgw-nonrepetitive-answer-blocks-simple1-cuda-v1",
+    "source_sha256": "6e49c7a7c82e44d4d884b008a7b615953ce5abab59a65289d2ecea442f8adf99",
+    "tokenizer": {
+      "path": "/shared/public_models/Qwen2.5-14B-Instruct",
+      "files_sha256": {
+        "config.json": "7362de7db90a1e57fe153e55094e6c2fb7d904a3705d34296ff7de84488235f4",
+        "merges.txt": "0de0bc38a29ea38eef099b677fa1ff52edd181e573529af26c4cd2136e233777",
+        "tokenizer.json": "47ec9be242d3ef39b9c97ac0a3f06c1752f061b234e295bc0a2842067a3fe4f9",
+        "tokenizer_config.json": "fa2a40a9d8c8c4bb7f25ab726eb78ec9cbaaef96d1fa26f1d7f5615e886449a8",
+        "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+      }
+    },
+    "detector": {
+      "gamma": 0.5,
+      "hash_key": 15485863,
+      "seeding": "simple_1 (hash_key * previous_token_id)"
+    },
+    "token_budgets": [
+      1000,
+      2000,
+      3000,
+      10000,
+      20000,
+      30000
+    ],
+    "severe_repetition_threshold": 0.5,
+    "filter": "exclude whole answers; strict >; answer-internal pairs only",
+    "aggregation": "ordinary_median"
+  },
+  "source_file": "/shared/wwx/EasyGAD/diagnostics/results/exp_h1/h1_up_mid_s42/dolly_quality/h1_up_mid_s42_dolly_test.jsonl",
+  "method": "exclude whole answers whose answer-internal adjacent-token-pair repetition ratio (1 - unique pairs / all pairs) is strictly greater than 0.5; prompts excluded from repetition assessment; filter each label independently; retain original answer order, then concatenate teacher-tokenizer answer IDs without separators; exact disjoint blocks, first token context only; no token-pair deduplication within retained blocks; incomplete tail discarded; ordinary median of block p-values (mean of the middle two for even counts)",
+  "aggregation": "ordinary_median",
+  "filtering": {
+    "repetition_threshold": 0.5,
+    "comparison": ">",
+    "scope": "answer-internal adjacent token pairs; prompt excluded",
+    "num_answers_before": 500,
+    "num_answers_retained": 368,
+    "num_answers_removed": 132,
+    "fraction_answers_removed": 0.264,
+    "total_answer_tokens_before": 169557,
+    "total_answer_tokens_retained": 38368,
+    "total_answer_tokens_removed": 131189,
+    "removed_answer_ids": [
+      "dolly-10119",
+      "dolly-00423",
+      "dolly-12021",
+      "dolly-04534",
+      "dolly-12156",
+      "dolly-00135",
+      "dolly-11025",
+      "dolly-03181",
+      "dolly-03060",
+      "dolly-12241",
+      "dolly-07923",
+      "dolly-05908",
+      "dolly-07103",
+      "dolly-05608",
+      "dolly-12108",
+      "dolly-06622",
+      "dolly-07953",
+      "dolly-06255",
+      "dolly-11071",
+      "dolly-03614",
+      "dolly-07239",
+      "dolly-02732",
+      "dolly-06765",
+      "dolly-12659",
+      "dolly-00303",
+      "dolly-10208",
+      "dolly-02186",
+      "dolly-14036",
+      "dolly-10398",
+      "dolly-00844",
+      "dolly-01431",
+      "dolly-04421",
+      "dolly-04032",
+      "dolly-09930",
+      "dolly-05394",
+      "dolly-02286",
+      "dolly-01770",
+      "dolly-01092",
+      "dolly-04949",
+      "dolly-12764",
+      "dolly-08887",
+      "dolly-08689",
+      "dolly-02887",
+      "dolly-07399",
+      "dolly-07295",
+      "dolly-00143",
+      "dolly-02844",
+      "dolly-00676",
+      "dolly-11078",
+      "dolly-04856",
+      "dolly-13327",
+      "dolly-05555",
+      "dolly-01162",
+      "dolly-06595",
+      "dolly-14464",
+      "dolly-09311",
+      "dolly-08541",
+      "dolly-09344",
+      "dolly-10747",
+      "dolly-05605",
+      "dolly-01386",
+      "dolly-01342",
+      "dolly-09918",
+      "dolly-14032",
+      "dolly-10958",
+      "dolly-04686",
+      "dolly-14700",
+      "dolly-02694",
+      "dolly-14739",
+      "dolly-12951",
+      "dolly-11987",
+      "dolly-05761",
+      "dolly-01939",
+      "dolly-05628",
+      "dolly-04773",
+      "dolly-08911",
+      "dolly-13555",
+      "dolly-01054",
+      "dolly-05231",
+      "dolly-05324",
+      "dolly-01118",
+      "dolly-03239",
+      "dolly-13445",
+      "dolly-07936",
+      "dolly-09988",
+      "dolly-02139",
+      "dolly-14265",
+      "dolly-09609",
+      "dolly-14697",
+      "dolly-07122",
+      "dolly-13610",
+      "dolly-11445",
+      "dolly-08999",
+      "dolly-08595",
+      "dolly-10519",
+      "dolly-09563",
+      "dolly-12916",
+      "dolly-02451",
+      "dolly-08319",
+      "dolly-08607",
+      "dolly-07944",
+      "dolly-07763",
+      "dolly-11386",
+      "dolly-02069",
+      "dolly-12065",
+      "dolly-00148",
+      "dolly-08451",
+      "dolly-07635",
+      "dolly-10037",
+      "dolly-01723",
+      "dolly-03319",
+      "dolly-07407",
+      "dolly-03278",
+      "dolly-02816",
+      "dolly-11437",
+      "dolly-14947",
+      "dolly-14069",
+      "dolly-10153",
+      "dolly-03998",
+      "dolly-03136",
+      "dolly-02059",
+      "dolly-09816",
+      "dolly-14900",
+      "dolly-01353",
+      "dolly-12693",
+      "dolly-06970",
+      "dolly-00571",
+      "dolly-05634",
+      "dolly-09695",
+      "dolly-03113",
+      "dolly-12236",
+      "dolly-04223"
+    ],
+    "per_answer": [
+      {
+        "id": "dolly-13384",
+        "num_tokens": 111,
+        "num_pairs": 110,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.4818181818181818,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10119",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 65,
+        "repetition_ratio": 0.9576547231270358,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00423",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.9824104234527687,
+        "excluded": true
+      },
+      {
+        "id": "dolly-10112",
+        "num_tokens": 53,
+        "num_pairs": 52,
+        "num_unique_pairs": 48,
+        "repetition_ratio": 0.07692307692307693,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12021",
+        "num_tokens": 432,
+        "num_pairs": 431,
+        "num_unique_pairs": 181,
+        "repetition_ratio": 0.580046403712297,
+        "excluded": true
+      },
+      {
+        "id": "dolly-04534",
+        "num_tokens": 293,
+        "num_pairs": 292,
+        "num_unique_pairs": 83,
+        "repetition_ratio": 0.7157534246575342,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12156",
+        "num_tokens": 136,
+        "num_pairs": 135,
+        "num_unique_pairs": 56,
+        "repetition_ratio": 0.5851851851851851,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00135",
+        "num_tokens": 214,
+        "num_pairs": 213,
+        "num_unique_pairs": 91,
+        "repetition_ratio": 0.5727699530516432,
+        "excluded": true
+      },
+      {
+        "id": "dolly-14108",
+        "num_tokens": 26,
+        "num_pairs": 25,
+        "num_unique_pairs": 25,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09066",
+        "num_tokens": 59,
+        "num_pairs": 58,
+        "num_unique_pairs": 51,
+        "repetition_ratio": 0.1206896551724138,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11025",
+        "num_tokens": 87,
+        "num_pairs": 86,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.5697674418604651,
+        "excluded": true
+      },
+      {
+        "id": "dolly-03759",
+        "num_tokens": 107,
+        "num_pairs": 106,
+        "num_unique_pairs": 103,
+        "repetition_ratio": 0.02830188679245283,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03181",
+        "num_tokens": 308,
+        "num_pairs": 307,
+        "num_unique_pairs": 123,
+        "repetition_ratio": 0.5993485342019544,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13257",
+        "num_tokens": 43,
+        "num_pairs": 42,
+        "num_unique_pairs": 41,
+        "repetition_ratio": 0.023809523809523808,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03060",
+        "num_tokens": 275,
+        "num_pairs": 274,
+        "num_unique_pairs": 84,
+        "repetition_ratio": 0.6934306569343066,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06491",
+        "num_tokens": 144,
+        "num_pairs": 143,
+        "num_unique_pairs": 107,
+        "repetition_ratio": 0.2517482517482518,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10254",
+        "num_tokens": 12,
+        "num_pairs": 11,
+        "num_unique_pairs": 11,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08133",
+        "num_tokens": 23,
+        "num_pairs": 22,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00286",
+        "num_tokens": 49,
+        "num_pairs": 48,
+        "num_unique_pairs": 42,
+        "repetition_ratio": 0.125,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10904",
+        "num_tokens": 50,
+        "num_pairs": 49,
+        "num_unique_pairs": 42,
+        "repetition_ratio": 0.14285714285714285,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12241",
+        "num_tokens": 249,
+        "num_pairs": 248,
+        "num_unique_pairs": 110,
+        "repetition_ratio": 0.5564516129032258,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08351",
+        "num_tokens": 89,
+        "num_pairs": 88,
+        "num_unique_pairs": 75,
+        "repetition_ratio": 0.14772727272727273,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00944",
+        "num_tokens": 194,
+        "num_pairs": 193,
+        "num_unique_pairs": 111,
+        "repetition_ratio": 0.42487046632124353,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07923",
+        "num_tokens": 211,
+        "num_pairs": 210,
+        "num_unique_pairs": 78,
+        "repetition_ratio": 0.6285714285714286,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05775",
+        "num_tokens": 102,
+        "num_pairs": 101,
+        "num_unique_pairs": 93,
+        "repetition_ratio": 0.07920792079207921,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05908",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 99,
+        "repetition_ratio": 0.9355048859934854,
+        "excluded": true
+      },
+      {
+        "id": "dolly-04979",
+        "num_tokens": 46,
+        "num_pairs": 45,
+        "num_unique_pairs": 44,
+        "repetition_ratio": 0.022222222222222223,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07106",
+        "num_tokens": 184,
+        "num_pairs": 183,
+        "num_unique_pairs": 110,
+        "repetition_ratio": 0.3989071038251366,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00720",
+        "num_tokens": 85,
+        "num_pairs": 84,
+        "num_unique_pairs": 58,
+        "repetition_ratio": 0.30952380952380953,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04289",
+        "num_tokens": 55,
+        "num_pairs": 54,
+        "num_unique_pairs": 47,
+        "repetition_ratio": 0.12962962962962962,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13700",
+        "num_tokens": 92,
+        "num_pairs": 91,
+        "num_unique_pairs": 75,
+        "repetition_ratio": 0.17582417582417584,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06521",
+        "num_tokens": 139,
+        "num_pairs": 138,
+        "num_unique_pairs": 108,
+        "repetition_ratio": 0.21739130434782608,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12244",
+        "num_tokens": 16,
+        "num_pairs": 15,
+        "num_unique_pairs": 15,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07103",
+        "num_tokens": 180,
+        "num_pairs": 179,
+        "num_unique_pairs": 86,
+        "repetition_ratio": 0.5195530726256983,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12249",
+        "num_tokens": 75,
+        "num_pairs": 74,
+        "num_unique_pairs": 40,
+        "repetition_ratio": 0.4594594594594595,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04082",
+        "num_tokens": 118,
+        "num_pairs": 117,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.23931623931623933,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11402",
+        "num_tokens": 107,
+        "num_pairs": 106,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.16037735849056603,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05608",
+        "num_tokens": 284,
+        "num_pairs": 283,
+        "num_unique_pairs": 130,
+        "repetition_ratio": 0.5406360424028268,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00304",
+        "num_tokens": 11,
+        "num_pairs": 10,
+        "num_unique_pairs": 10,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12108",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 56,
+        "repetition_ratio": 0.9635179153094463,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09720",
+        "num_tokens": 111,
+        "num_pairs": 110,
+        "num_unique_pairs": 104,
+        "repetition_ratio": 0.05454545454545454,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05185",
+        "num_tokens": 96,
+        "num_pairs": 95,
+        "num_unique_pairs": 63,
+        "repetition_ratio": 0.3368421052631579,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03466",
+        "num_tokens": 203,
+        "num_pairs": 202,
+        "num_unique_pairs": 175,
+        "repetition_ratio": 0.13366336633663367,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01134",
+        "num_tokens": 82,
+        "num_pairs": 81,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.2962962962962963,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00122",
+        "num_tokens": 82,
+        "num_pairs": 81,
+        "num_unique_pairs": 70,
+        "repetition_ratio": 0.13580246913580246,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10627",
+        "num_tokens": 275,
+        "num_pairs": 274,
+        "num_unique_pairs": 195,
+        "repetition_ratio": 0.28832116788321166,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06748",
+        "num_tokens": 123,
+        "num_pairs": 122,
+        "num_unique_pairs": 94,
+        "repetition_ratio": 0.22950819672131148,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11405",
+        "num_tokens": 75,
+        "num_pairs": 74,
+        "num_unique_pairs": 48,
+        "repetition_ratio": 0.35135135135135137,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07788",
+        "num_tokens": 99,
+        "num_pairs": 98,
+        "num_unique_pairs": 84,
+        "repetition_ratio": 0.14285714285714285,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11310",
+        "num_tokens": 84,
+        "num_pairs": 83,
+        "num_unique_pairs": 79,
+        "repetition_ratio": 0.04819277108433735,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02660",
+        "num_tokens": 116,
+        "num_pairs": 115,
+        "num_unique_pairs": 64,
+        "repetition_ratio": 0.4434782608695652,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06622",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 98,
+        "repetition_ratio": 0.9361563517915309,
+        "excluded": true
+      },
+      {
+        "id": "dolly-14389",
+        "num_tokens": 380,
+        "num_pairs": 379,
+        "num_unique_pairs": 247,
+        "repetition_ratio": 0.3482849604221636,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06540",
+        "num_tokens": 59,
+        "num_pairs": 58,
+        "num_unique_pairs": 51,
+        "repetition_ratio": 0.1206896551724138,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07953",
+        "num_tokens": 118,
+        "num_pairs": 117,
+        "num_unique_pairs": 46,
+        "repetition_ratio": 0.6068376068376068,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13746",
+        "num_tokens": 57,
+        "num_pairs": 56,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.3392857142857143,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04978",
+        "num_tokens": 32,
+        "num_pairs": 31,
+        "num_unique_pairs": 30,
+        "repetition_ratio": 0.03225806451612903,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08677",
+        "num_tokens": 52,
+        "num_pairs": 51,
+        "num_unique_pairs": 46,
+        "repetition_ratio": 0.09803921568627451,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01998",
+        "num_tokens": 187,
+        "num_pairs": 186,
+        "num_unique_pairs": 122,
+        "repetition_ratio": 0.34408602150537637,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02097",
+        "num_tokens": 51,
+        "num_pairs": 50,
+        "num_unique_pairs": 34,
+        "repetition_ratio": 0.32,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06255",
+        "num_tokens": 604,
+        "num_pairs": 603,
+        "num_unique_pairs": 86,
+        "repetition_ratio": 0.857379767827529,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11071",
+        "num_tokens": 185,
+        "num_pairs": 184,
+        "num_unique_pairs": 91,
+        "repetition_ratio": 0.5054347826086957,
+        "excluded": true
+      },
+      {
+        "id": "dolly-14854",
+        "num_tokens": 133,
+        "num_pairs": 132,
+        "num_unique_pairs": 100,
+        "repetition_ratio": 0.24242424242424243,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03614",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 161,
+        "repetition_ratio": 0.895114006514658,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02296",
+        "num_tokens": 117,
+        "num_pairs": 116,
+        "num_unique_pairs": 101,
+        "repetition_ratio": 0.12931034482758622,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07239",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 51,
+        "repetition_ratio": 0.9667752442996743,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11368",
+        "num_tokens": 267,
+        "num_pairs": 266,
+        "num_unique_pairs": 182,
+        "repetition_ratio": 0.3157894736842105,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02732",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 13,
+        "repetition_ratio": 0.9915309446254071,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13565",
+        "num_tokens": 24,
+        "num_pairs": 23,
+        "num_unique_pairs": 23,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13004",
+        "num_tokens": 88,
+        "num_pairs": 87,
+        "num_unique_pairs": 76,
+        "repetition_ratio": 0.12643678160919541,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03460",
+        "num_tokens": 116,
+        "num_pairs": 115,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.22608695652173913,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06765",
+        "num_tokens": 158,
+        "num_pairs": 157,
+        "num_unique_pairs": 76,
+        "repetition_ratio": 0.5159235668789809,
+        "excluded": true
+      },
+      {
+        "id": "dolly-14666",
+        "num_tokens": 90,
+        "num_pairs": 89,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.23595505617977527,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03251",
+        "num_tokens": 34,
+        "num_pairs": 33,
+        "num_unique_pairs": 33,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00624",
+        "num_tokens": 79,
+        "num_pairs": 78,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.11538461538461539,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08709",
+        "num_tokens": 22,
+        "num_pairs": 21,
+        "num_unique_pairs": 21,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13505",
+        "num_tokens": 22,
+        "num_pairs": 21,
+        "num_unique_pairs": 21,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01089",
+        "num_tokens": 19,
+        "num_pairs": 18,
+        "num_unique_pairs": 18,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01947",
+        "num_tokens": 135,
+        "num_pairs": 134,
+        "num_unique_pairs": 114,
+        "repetition_ratio": 0.14925373134328357,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02580",
+        "num_tokens": 85,
+        "num_pairs": 84,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.17857142857142858,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08884",
+        "num_tokens": 117,
+        "num_pairs": 116,
+        "num_unique_pairs": 80,
+        "repetition_ratio": 0.3103448275862069,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01063",
+        "num_tokens": 77,
+        "num_pairs": 76,
+        "num_unique_pairs": 55,
+        "repetition_ratio": 0.27631578947368424,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10746",
+        "num_tokens": 129,
+        "num_pairs": 128,
+        "num_unique_pairs": 81,
+        "repetition_ratio": 0.3671875,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12659",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 113,
+        "repetition_ratio": 0.9263843648208469,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08283",
+        "num_tokens": 103,
+        "num_pairs": 102,
+        "num_unique_pairs": 88,
+        "repetition_ratio": 0.13725490196078433,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00303",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.9824104234527687,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01059",
+        "num_tokens": 49,
+        "num_pairs": 48,
+        "num_unique_pairs": 46,
+        "repetition_ratio": 0.041666666666666664,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09590",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 60,
+        "repetition_ratio": 0.0625,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00997",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 39,
+        "repetition_ratio": 0.390625,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09633",
+        "num_tokens": 46,
+        "num_pairs": 45,
+        "num_unique_pairs": 39,
+        "repetition_ratio": 0.13333333333333333,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04118",
+        "num_tokens": 169,
+        "num_pairs": 168,
+        "num_unique_pairs": 135,
+        "repetition_ratio": 0.19642857142857142,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00105",
+        "num_tokens": 234,
+        "num_pairs": 233,
+        "num_unique_pairs": 154,
+        "repetition_ratio": 0.33905579399141633,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00420",
+        "num_tokens": 19,
+        "num_pairs": 18,
+        "num_unique_pairs": 18,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14313",
+        "num_tokens": 16,
+        "num_pairs": 15,
+        "num_unique_pairs": 15,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11014",
+        "num_tokens": 118,
+        "num_pairs": 117,
+        "num_unique_pairs": 93,
+        "repetition_ratio": 0.20512820512820512,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02678",
+        "num_tokens": 77,
+        "num_pairs": 76,
+        "num_unique_pairs": 48,
+        "repetition_ratio": 0.3684210526315789,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10208",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 109,
+        "repetition_ratio": 0.9289902280130293,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08008",
+        "num_tokens": 50,
+        "num_pairs": 49,
+        "num_unique_pairs": 31,
+        "repetition_ratio": 0.3673469387755102,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08789",
+        "num_tokens": 37,
+        "num_pairs": 36,
+        "num_unique_pairs": 33,
+        "repetition_ratio": 0.08333333333333333,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14385",
+        "num_tokens": 124,
+        "num_pairs": 123,
+        "num_unique_pairs": 76,
+        "repetition_ratio": 0.3821138211382114,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02004",
+        "num_tokens": 82,
+        "num_pairs": 81,
+        "num_unique_pairs": 77,
+        "repetition_ratio": 0.04938271604938271,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02761",
+        "num_tokens": 67,
+        "num_pairs": 66,
+        "num_unique_pairs": 59,
+        "repetition_ratio": 0.10606060606060606,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02186",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 171,
+        "repetition_ratio": 0.888599348534202,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05297",
+        "num_tokens": 128,
+        "num_pairs": 127,
+        "num_unique_pairs": 64,
+        "repetition_ratio": 0.49606299212598426,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00275",
+        "num_tokens": 270,
+        "num_pairs": 269,
+        "num_unique_pairs": 224,
+        "repetition_ratio": 0.16728624535315986,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14036",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 190,
+        "repetition_ratio": 0.8762214983713354,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08391",
+        "num_tokens": 29,
+        "num_pairs": 28,
+        "num_unique_pairs": 25,
+        "repetition_ratio": 0.10714285714285714,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10398",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 71,
+        "repetition_ratio": 0.9537459283387623,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00888",
+        "num_tokens": 391,
+        "num_pairs": 390,
+        "num_unique_pairs": 247,
+        "repetition_ratio": 0.36666666666666664,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00054",
+        "num_tokens": 27,
+        "num_pairs": 26,
+        "num_unique_pairs": 23,
+        "repetition_ratio": 0.11538461538461539,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10415",
+        "num_tokens": 210,
+        "num_pairs": 209,
+        "num_unique_pairs": 122,
+        "repetition_ratio": 0.41626794258373206,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08512",
+        "num_tokens": 26,
+        "num_pairs": 25,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.12,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04865",
+        "num_tokens": 246,
+        "num_pairs": 245,
+        "num_unique_pairs": 174,
+        "repetition_ratio": 0.2897959183673469,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14060",
+        "num_tokens": 52,
+        "num_pairs": 51,
+        "num_unique_pairs": 49,
+        "repetition_ratio": 0.0392156862745098,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01174",
+        "num_tokens": 36,
+        "num_pairs": 35,
+        "num_unique_pairs": 32,
+        "repetition_ratio": 0.08571428571428572,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04362",
+        "num_tokens": 61,
+        "num_pairs": 60,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.05,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11623",
+        "num_tokens": 44,
+        "num_pairs": 43,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.13953488372093023,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00996",
+        "num_tokens": 26,
+        "num_pairs": 25,
+        "num_unique_pairs": 25,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05906",
+        "num_tokens": 143,
+        "num_pairs": 142,
+        "num_unique_pairs": 118,
+        "repetition_ratio": 0.16901408450704225,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07337",
+        "num_tokens": 68,
+        "num_pairs": 67,
+        "num_unique_pairs": 52,
+        "repetition_ratio": 0.22388059701492538,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00844",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.9420195439739414,
+        "excluded": true
+      },
+      {
+        "id": "dolly-04143",
+        "num_tokens": 145,
+        "num_pairs": 144,
+        "num_unique_pairs": 124,
+        "repetition_ratio": 0.1388888888888889,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14859",
+        "num_tokens": 125,
+        "num_pairs": 124,
+        "num_unique_pairs": 94,
+        "repetition_ratio": 0.24193548387096775,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13959",
+        "num_tokens": 119,
+        "num_pairs": 118,
+        "num_unique_pairs": 81,
+        "repetition_ratio": 0.3135593220338983,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09819",
+        "num_tokens": 197,
+        "num_pairs": 196,
+        "num_unique_pairs": 114,
+        "repetition_ratio": 0.41836734693877553,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03608",
+        "num_tokens": 197,
+        "num_pairs": 196,
+        "num_unique_pairs": 172,
+        "repetition_ratio": 0.12244897959183673,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01431",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 23,
+        "repetition_ratio": 0.9850162866449511,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09058",
+        "num_tokens": 258,
+        "num_pairs": 257,
+        "num_unique_pairs": 144,
+        "repetition_ratio": 0.4396887159533074,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01461",
+        "num_tokens": 35,
+        "num_pairs": 34,
+        "num_unique_pairs": 34,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01470",
+        "num_tokens": 87,
+        "num_pairs": 86,
+        "num_unique_pairs": 66,
+        "repetition_ratio": 0.23255813953488372,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04421",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 24,
+        "repetition_ratio": 0.9843648208469056,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01665",
+        "num_tokens": 27,
+        "num_pairs": 26,
+        "num_unique_pairs": 26,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10290",
+        "num_tokens": 150,
+        "num_pairs": 149,
+        "num_unique_pairs": 123,
+        "repetition_ratio": 0.174496644295302,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04032",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 49,
+        "repetition_ratio": 0.9680781758957655,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02122",
+        "num_tokens": 81,
+        "num_pairs": 80,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.2875,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13749",
+        "num_tokens": 35,
+        "num_pairs": 34,
+        "num_unique_pairs": 28,
+        "repetition_ratio": 0.17647058823529413,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07983",
+        "num_tokens": 89,
+        "num_pairs": 88,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.22727272727272727,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09930",
+        "num_tokens": 462,
+        "num_pairs": 461,
+        "num_unique_pairs": 90,
+        "repetition_ratio": 0.8047722342733189,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05394",
+        "num_tokens": 244,
+        "num_pairs": 243,
+        "num_unique_pairs": 83,
+        "repetition_ratio": 0.6584362139917695,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02286",
+        "num_tokens": 531,
+        "num_pairs": 530,
+        "num_unique_pairs": 234,
+        "repetition_ratio": 0.5584905660377358,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09109",
+        "num_tokens": 141,
+        "num_pairs": 140,
+        "num_unique_pairs": 110,
+        "repetition_ratio": 0.21428571428571427,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01770",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 114,
+        "repetition_ratio": 0.9257328990228013,
+        "excluded": true
+      },
+      {
+        "id": "dolly-07027",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 40,
+        "repetition_ratio": 0.375,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04127",
+        "num_tokens": 94,
+        "num_pairs": 93,
+        "num_unique_pairs": 73,
+        "repetition_ratio": 0.21505376344086022,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08457",
+        "num_tokens": 186,
+        "num_pairs": 185,
+        "num_unique_pairs": 137,
+        "repetition_ratio": 0.2594594594594595,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01092",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 124,
+        "repetition_ratio": 0.9192182410423453,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02223",
+        "num_tokens": 136,
+        "num_pairs": 135,
+        "num_unique_pairs": 92,
+        "repetition_ratio": 0.31851851851851853,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04949",
+        "num_tokens": 373,
+        "num_pairs": 372,
+        "num_unique_pairs": 165,
+        "repetition_ratio": 0.5564516129032258,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01517",
+        "num_tokens": 197,
+        "num_pairs": 196,
+        "num_unique_pairs": 112,
+        "repetition_ratio": 0.42857142857142855,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00956",
+        "num_tokens": 67,
+        "num_pairs": 66,
+        "num_unique_pairs": 61,
+        "repetition_ratio": 0.07575757575757576,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12764",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 45,
+        "repetition_ratio": 0.9706840390879479,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08887",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 140,
+        "repetition_ratio": 0.9087947882736156,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01567",
+        "num_tokens": 34,
+        "num_pairs": 33,
+        "num_unique_pairs": 17,
+        "repetition_ratio": 0.48484848484848486,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08689",
+        "num_tokens": 276,
+        "num_pairs": 275,
+        "num_unique_pairs": 118,
+        "repetition_ratio": 0.5709090909090909,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09726",
+        "num_tokens": 22,
+        "num_pairs": 21,
+        "num_unique_pairs": 20,
+        "repetition_ratio": 0.047619047619047616,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05637",
+        "num_tokens": 53,
+        "num_pairs": 52,
+        "num_unique_pairs": 50,
+        "repetition_ratio": 0.038461538461538464,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08454",
+        "num_tokens": 90,
+        "num_pairs": 89,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.23595505617977527,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11348",
+        "num_tokens": 30,
+        "num_pairs": 29,
+        "num_unique_pairs": 28,
+        "repetition_ratio": 0.034482758620689655,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08574",
+        "num_tokens": 228,
+        "num_pairs": 227,
+        "num_unique_pairs": 122,
+        "repetition_ratio": 0.46255506607929514,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12588",
+        "num_tokens": 95,
+        "num_pairs": 94,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.2127659574468085,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08406",
+        "num_tokens": 353,
+        "num_pairs": 352,
+        "num_unique_pairs": 212,
+        "repetition_ratio": 0.3977272727272727,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05364",
+        "num_tokens": 73,
+        "num_pairs": 72,
+        "num_unique_pairs": 58,
+        "repetition_ratio": 0.19444444444444445,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07317",
+        "num_tokens": 294,
+        "num_pairs": 293,
+        "num_unique_pairs": 214,
+        "repetition_ratio": 0.2696245733788396,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04141",
+        "num_tokens": 86,
+        "num_pairs": 85,
+        "num_unique_pairs": 66,
+        "repetition_ratio": 0.2235294117647059,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02127",
+        "num_tokens": 106,
+        "num_pairs": 105,
+        "num_unique_pairs": 83,
+        "repetition_ratio": 0.20952380952380953,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02320",
+        "num_tokens": 49,
+        "num_pairs": 48,
+        "num_unique_pairs": 34,
+        "repetition_ratio": 0.2916666666666667,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07314",
+        "num_tokens": 107,
+        "num_pairs": 106,
+        "num_unique_pairs": 97,
+        "repetition_ratio": 0.08490566037735849,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08212",
+        "num_tokens": 130,
+        "num_pairs": 129,
+        "num_unique_pairs": 113,
+        "repetition_ratio": 0.12403100775193798,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03209",
+        "num_tokens": 41,
+        "num_pairs": 40,
+        "num_unique_pairs": 34,
+        "repetition_ratio": 0.15,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02887",
+        "num_tokens": 283,
+        "num_pairs": 282,
+        "num_unique_pairs": 59,
+        "repetition_ratio": 0.7907801418439716,
+        "excluded": true
+      },
+      {
+        "id": "dolly-07399",
+        "num_tokens": 61,
+        "num_pairs": 60,
+        "num_unique_pairs": 28,
+        "repetition_ratio": 0.5333333333333333,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06227",
+        "num_tokens": 245,
+        "num_pairs": 244,
+        "num_unique_pairs": 159,
+        "repetition_ratio": 0.3483606557377049,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03157",
+        "num_tokens": 95,
+        "num_pairs": 94,
+        "num_unique_pairs": 79,
+        "repetition_ratio": 0.1595744680851064,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02859",
+        "num_tokens": 112,
+        "num_pairs": 111,
+        "num_unique_pairs": 97,
+        "repetition_ratio": 0.12612612612612611,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07295",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 71,
+        "repetition_ratio": 0.9537459283387623,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05033",
+        "num_tokens": 38,
+        "num_pairs": 37,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12477",
+        "num_tokens": 16,
+        "num_pairs": 15,
+        "num_unique_pairs": 13,
+        "repetition_ratio": 0.13333333333333333,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14209",
+        "num_tokens": 28,
+        "num_pairs": 27,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00143",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 162,
+        "repetition_ratio": 0.8944625407166124,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12894",
+        "num_tokens": 124,
+        "num_pairs": 123,
+        "num_unique_pairs": 88,
+        "repetition_ratio": 0.2845528455284553,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01452",
+        "num_tokens": 201,
+        "num_pairs": 200,
+        "num_unique_pairs": 126,
+        "repetition_ratio": 0.37,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02516",
+        "num_tokens": 27,
+        "num_pairs": 26,
+        "num_unique_pairs": 25,
+        "repetition_ratio": 0.038461538461538464,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02844",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 47,
+        "repetition_ratio": 0.9693811074918567,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00342",
+        "num_tokens": 23,
+        "num_pairs": 22,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00676",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 132,
+        "repetition_ratio": 0.9140065146579804,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02434",
+        "num_tokens": 55,
+        "num_pairs": 54,
+        "num_unique_pairs": 38,
+        "repetition_ratio": 0.2962962962962963,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11078",
+        "num_tokens": 339,
+        "num_pairs": 338,
+        "num_unique_pairs": 148,
+        "repetition_ratio": 0.5621301775147929,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08729",
+        "num_tokens": 122,
+        "num_pairs": 121,
+        "num_unique_pairs": 86,
+        "repetition_ratio": 0.2892561983471074,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09778",
+        "num_tokens": 279,
+        "num_pairs": 278,
+        "num_unique_pairs": 214,
+        "repetition_ratio": 0.2302158273381295,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04025",
+        "num_tokens": 121,
+        "num_pairs": 120,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.425,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04687",
+        "num_tokens": 86,
+        "num_pairs": 85,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.2,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14483",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 63,
+        "repetition_ratio": 0.015625,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13126",
+        "num_tokens": 46,
+        "num_pairs": 45,
+        "num_unique_pairs": 45,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04856",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 147,
+        "repetition_ratio": 0.9042345276872964,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00370",
+        "num_tokens": 98,
+        "num_pairs": 97,
+        "num_unique_pairs": 85,
+        "repetition_ratio": 0.12371134020618557,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01888",
+        "num_tokens": 34,
+        "num_pairs": 33,
+        "num_unique_pairs": 33,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09457",
+        "num_tokens": 11,
+        "num_pairs": 10,
+        "num_unique_pairs": 10,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09465",
+        "num_tokens": 89,
+        "num_pairs": 88,
+        "num_unique_pairs": 77,
+        "repetition_ratio": 0.125,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13779",
+        "num_tokens": 163,
+        "num_pairs": 162,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.4506172839506173,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09935",
+        "num_tokens": 91,
+        "num_pairs": 90,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.36666666666666664,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04624",
+        "num_tokens": 207,
+        "num_pairs": 206,
+        "num_unique_pairs": 142,
+        "repetition_ratio": 0.3106796116504854,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12843",
+        "num_tokens": 86,
+        "num_pairs": 85,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.12941176470588237,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10839",
+        "num_tokens": 20,
+        "num_pairs": 19,
+        "num_unique_pairs": 19,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03638",
+        "num_tokens": 132,
+        "num_pairs": 131,
+        "num_unique_pairs": 109,
+        "repetition_ratio": 0.16793893129770993,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08658",
+        "num_tokens": 303,
+        "num_pairs": 302,
+        "num_unique_pairs": 167,
+        "repetition_ratio": 0.4470198675496689,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10697",
+        "num_tokens": 242,
+        "num_pairs": 241,
+        "num_unique_pairs": 140,
+        "repetition_ratio": 0.4190871369294606,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13422",
+        "num_tokens": 20,
+        "num_pairs": 19,
+        "num_unique_pairs": 16,
+        "repetition_ratio": 0.15789473684210525,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13327",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.9628664495114007,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05752",
+        "num_tokens": 106,
+        "num_pairs": 105,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.34285714285714286,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05555",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 56,
+        "repetition_ratio": 0.9635179153094463,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01162",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 129,
+        "repetition_ratio": 0.9159609120521173,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05827",
+        "num_tokens": 75,
+        "num_pairs": 74,
+        "num_unique_pairs": 55,
+        "repetition_ratio": 0.25675675675675674,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06025",
+        "num_tokens": 79,
+        "num_pairs": 78,
+        "num_unique_pairs": 70,
+        "repetition_ratio": 0.10256410256410256,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06920",
+        "num_tokens": 193,
+        "num_pairs": 192,
+        "num_unique_pairs": 122,
+        "repetition_ratio": 0.3645833333333333,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02421",
+        "num_tokens": 112,
+        "num_pairs": 111,
+        "num_unique_pairs": 95,
+        "repetition_ratio": 0.14414414414414414,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06595",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 62,
+        "repetition_ratio": 0.9596091205211726,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06438",
+        "num_tokens": 66,
+        "num_pairs": 65,
+        "num_unique_pairs": 64,
+        "repetition_ratio": 0.015384615384615385,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06507",
+        "num_tokens": 91,
+        "num_pairs": 90,
+        "num_unique_pairs": 77,
+        "repetition_ratio": 0.14444444444444443,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14464",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 21,
+        "repetition_ratio": 0.9863192182410423,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09311",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 122,
+        "repetition_ratio": 0.9205211726384365,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08936",
+        "num_tokens": 176,
+        "num_pairs": 175,
+        "num_unique_pairs": 124,
+        "repetition_ratio": 0.2914285714285714,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02811",
+        "num_tokens": 166,
+        "num_pairs": 165,
+        "num_unique_pairs": 93,
+        "repetition_ratio": 0.43636363636363634,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13981",
+        "num_tokens": 102,
+        "num_pairs": 101,
+        "num_unique_pairs": 80,
+        "repetition_ratio": 0.2079207920792079,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09162",
+        "num_tokens": 310,
+        "num_pairs": 309,
+        "num_unique_pairs": 163,
+        "repetition_ratio": 0.47249190938511326,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08625",
+        "num_tokens": 275,
+        "num_pairs": 274,
+        "num_unique_pairs": 179,
+        "repetition_ratio": 0.3467153284671533,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02065",
+        "num_tokens": 17,
+        "num_pairs": 16,
+        "num_unique_pairs": 16,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06648",
+        "num_tokens": 52,
+        "num_pairs": 51,
+        "num_unique_pairs": 40,
+        "repetition_ratio": 0.21568627450980393,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08541",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 19,
+        "repetition_ratio": 0.9876221498371336,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05610",
+        "num_tokens": 42,
+        "num_pairs": 41,
+        "num_unique_pairs": 36,
+        "repetition_ratio": 0.12195121951219512,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10067",
+        "num_tokens": 85,
+        "num_pairs": 84,
+        "num_unique_pairs": 54,
+        "repetition_ratio": 0.35714285714285715,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09344",
+        "num_tokens": 323,
+        "num_pairs": 322,
+        "num_unique_pairs": 114,
+        "repetition_ratio": 0.6459627329192547,
+        "excluded": true
+      },
+      {
+        "id": "dolly-10747",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 169,
+        "repetition_ratio": 0.8899022801302932,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05605",
+        "num_tokens": 307,
+        "num_pairs": 306,
+        "num_unique_pairs": 119,
+        "repetition_ratio": 0.6111111111111112,
+        "excluded": true
+      },
+      {
+        "id": "dolly-14358",
+        "num_tokens": 68,
+        "num_pairs": 67,
+        "num_unique_pairs": 48,
+        "repetition_ratio": 0.2835820895522388,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06285",
+        "num_tokens": 72,
+        "num_pairs": 71,
+        "num_unique_pairs": 52,
+        "repetition_ratio": 0.2676056338028169,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14084",
+        "num_tokens": 89,
+        "num_pairs": 88,
+        "num_unique_pairs": 62,
+        "repetition_ratio": 0.29545454545454547,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01386",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 157,
+        "repetition_ratio": 0.8977198697068404,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09869",
+        "num_tokens": 90,
+        "num_pairs": 89,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.16853932584269662,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08121",
+        "num_tokens": 244,
+        "num_pairs": 243,
+        "num_unique_pairs": 147,
+        "repetition_ratio": 0.3950617283950617,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02128",
+        "num_tokens": 105,
+        "num_pairs": 104,
+        "num_unique_pairs": 84,
+        "repetition_ratio": 0.19230769230769232,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03250",
+        "num_tokens": 127,
+        "num_pairs": 126,
+        "num_unique_pairs": 107,
+        "repetition_ratio": 0.15079365079365079,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01342",
+        "num_tokens": 480,
+        "num_pairs": 479,
+        "num_unique_pairs": 113,
+        "repetition_ratio": 0.7640918580375783,
+        "excluded": true
+      },
+      {
+        "id": "dolly-14521",
+        "num_tokens": 222,
+        "num_pairs": 221,
+        "num_unique_pairs": 203,
+        "repetition_ratio": 0.08144796380090498,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09918",
+        "num_tokens": 264,
+        "num_pairs": 263,
+        "num_unique_pairs": 100,
+        "repetition_ratio": 0.6197718631178707,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08340",
+        "num_tokens": 119,
+        "num_pairs": 118,
+        "num_unique_pairs": 96,
+        "repetition_ratio": 0.1864406779661017,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03530",
+        "num_tokens": 14,
+        "num_pairs": 13,
+        "num_unique_pairs": 13,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14476",
+        "num_tokens": 79,
+        "num_pairs": 78,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.11538461538461539,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04438",
+        "num_tokens": 28,
+        "num_pairs": 27,
+        "num_unique_pairs": 24,
+        "repetition_ratio": 0.1111111111111111,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12536",
+        "num_tokens": 327,
+        "num_pairs": 326,
+        "num_unique_pairs": 176,
+        "repetition_ratio": 0.4601226993865031,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04589",
+        "num_tokens": 39,
+        "num_pairs": 38,
+        "num_unique_pairs": 28,
+        "repetition_ratio": 0.2631578947368421,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13001",
+        "num_tokens": 83,
+        "num_pairs": 82,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.17073170731707318,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03080",
+        "num_tokens": 18,
+        "num_pairs": 17,
+        "num_unique_pairs": 16,
+        "repetition_ratio": 0.058823529411764705,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14329",
+        "num_tokens": 27,
+        "num_pairs": 26,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.15384615384615385,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14838",
+        "num_tokens": 143,
+        "num_pairs": 142,
+        "num_unique_pairs": 116,
+        "repetition_ratio": 0.18309859154929578,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01028",
+        "num_tokens": 29,
+        "num_pairs": 28,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.21428571428571427,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14916",
+        "num_tokens": 206,
+        "num_pairs": 205,
+        "num_unique_pairs": 132,
+        "repetition_ratio": 0.35609756097560974,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09228",
+        "num_tokens": 71,
+        "num_pairs": 70,
+        "num_unique_pairs": 62,
+        "repetition_ratio": 0.11428571428571428,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04333",
+        "num_tokens": 124,
+        "num_pairs": 123,
+        "num_unique_pairs": 101,
+        "repetition_ratio": 0.17886178861788618,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06945",
+        "num_tokens": 22,
+        "num_pairs": 21,
+        "num_unique_pairs": 21,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05443",
+        "num_tokens": 19,
+        "num_pairs": 18,
+        "num_unique_pairs": 18,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14032",
+        "num_tokens": 383,
+        "num_pairs": 382,
+        "num_unique_pairs": 122,
+        "repetition_ratio": 0.680628272251309,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13783",
+        "num_tokens": 160,
+        "num_pairs": 159,
+        "num_unique_pairs": 123,
+        "repetition_ratio": 0.22641509433962265,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10958",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 65,
+        "repetition_ratio": 0.9576547231270358,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05489",
+        "num_tokens": 77,
+        "num_pairs": 76,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.09210526315789473,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03773",
+        "num_tokens": 29,
+        "num_pairs": 28,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.21428571428571427,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06158",
+        "num_tokens": 78,
+        "num_pairs": 77,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.11688311688311688,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06269",
+        "num_tokens": 97,
+        "num_pairs": 96,
+        "num_unique_pairs": 80,
+        "repetition_ratio": 0.16666666666666666,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04686",
+        "num_tokens": 416,
+        "num_pairs": 415,
+        "num_unique_pairs": 176,
+        "repetition_ratio": 0.5759036144578313,
+        "excluded": true
+      },
+      {
+        "id": "dolly-04273",
+        "num_tokens": 36,
+        "num_pairs": 35,
+        "num_unique_pairs": 34,
+        "repetition_ratio": 0.02857142857142857,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14700",
+        "num_tokens": 346,
+        "num_pairs": 345,
+        "num_unique_pairs": 171,
+        "repetition_ratio": 0.5043478260869565,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12371",
+        "num_tokens": 172,
+        "num_pairs": 171,
+        "num_unique_pairs": 147,
+        "repetition_ratio": 0.14035087719298245,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02694",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 9,
+        "repetition_ratio": 0.9941368078175896,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08230",
+        "num_tokens": 19,
+        "num_pairs": 18,
+        "num_unique_pairs": 15,
+        "repetition_ratio": 0.16666666666666666,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12027",
+        "num_tokens": 59,
+        "num_pairs": 58,
+        "num_unique_pairs": 55,
+        "repetition_ratio": 0.05172413793103448,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12861",
+        "num_tokens": 97,
+        "num_pairs": 96,
+        "num_unique_pairs": 86,
+        "repetition_ratio": 0.10416666666666667,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04521",
+        "num_tokens": 107,
+        "num_pairs": 106,
+        "num_unique_pairs": 67,
+        "repetition_ratio": 0.36792452830188677,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07117",
+        "num_tokens": 241,
+        "num_pairs": 240,
+        "num_unique_pairs": 173,
+        "repetition_ratio": 0.2791666666666667,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01469",
+        "num_tokens": 299,
+        "num_pairs": 298,
+        "num_unique_pairs": 178,
+        "repetition_ratio": 0.40268456375838924,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01239",
+        "num_tokens": 265,
+        "num_pairs": 264,
+        "num_unique_pairs": 181,
+        "repetition_ratio": 0.3143939393939394,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03696",
+        "num_tokens": 143,
+        "num_pairs": 142,
+        "num_unique_pairs": 110,
+        "repetition_ratio": 0.22535211267605634,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07132",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 45,
+        "repetition_ratio": 0.296875,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07355",
+        "num_tokens": 86,
+        "num_pairs": 85,
+        "num_unique_pairs": 81,
+        "repetition_ratio": 0.047058823529411764,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14739",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 173,
+        "repetition_ratio": 0.8872964169381108,
+        "excluded": true
+      },
+      {
+        "id": "dolly-03914",
+        "num_tokens": 81,
+        "num_pairs": 80,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.075,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12951",
+        "num_tokens": 680,
+        "num_pairs": 679,
+        "num_unique_pairs": 111,
+        "repetition_ratio": 0.8365243004418262,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06771",
+        "num_tokens": 63,
+        "num_pairs": 62,
+        "num_unique_pairs": 32,
+        "repetition_ratio": 0.4838709677419355,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10178",
+        "num_tokens": 29,
+        "num_pairs": 28,
+        "num_unique_pairs": 25,
+        "repetition_ratio": 0.10714285714285714,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10898",
+        "num_tokens": 83,
+        "num_pairs": 82,
+        "num_unique_pairs": 69,
+        "repetition_ratio": 0.15853658536585366,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12364",
+        "num_tokens": 70,
+        "num_pairs": 69,
+        "num_unique_pairs": 61,
+        "repetition_ratio": 0.11594202898550725,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11987",
+        "num_tokens": 169,
+        "num_pairs": 168,
+        "num_unique_pairs": 51,
+        "repetition_ratio": 0.6964285714285714,
+        "excluded": true
+      },
+      {
+        "id": "dolly-03726",
+        "num_tokens": 218,
+        "num_pairs": 217,
+        "num_unique_pairs": 145,
+        "repetition_ratio": 0.3317972350230415,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05761",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 52,
+        "repetition_ratio": 0.9661237785016287,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01939",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 35,
+        "repetition_ratio": 0.9771986970684039,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05628",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 36,
+        "repetition_ratio": 0.9765472312703583,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11466",
+        "num_tokens": 74,
+        "num_pairs": 73,
+        "num_unique_pairs": 41,
+        "repetition_ratio": 0.4383561643835616,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04773",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 158,
+        "repetition_ratio": 0.8970684039087948,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12245",
+        "num_tokens": 71,
+        "num_pairs": 70,
+        "num_unique_pairs": 53,
+        "repetition_ratio": 0.24285714285714285,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14861",
+        "num_tokens": 104,
+        "num_pairs": 103,
+        "num_unique_pairs": 93,
+        "repetition_ratio": 0.0970873786407767,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00900",
+        "num_tokens": 73,
+        "num_pairs": 72,
+        "num_unique_pairs": 65,
+        "repetition_ratio": 0.09722222222222222,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01979",
+        "num_tokens": 267,
+        "num_pairs": 266,
+        "num_unique_pairs": 171,
+        "repetition_ratio": 0.35714285714285715,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01206",
+        "num_tokens": 23,
+        "num_pairs": 22,
+        "num_unique_pairs": 21,
+        "repetition_ratio": 0.045454545454545456,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09334",
+        "num_tokens": 137,
+        "num_pairs": 136,
+        "num_unique_pairs": 118,
+        "repetition_ratio": 0.1323529411764706,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10207",
+        "num_tokens": 51,
+        "num_pairs": 50,
+        "num_unique_pairs": 49,
+        "repetition_ratio": 0.02,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14970",
+        "num_tokens": 23,
+        "num_pairs": 22,
+        "num_unique_pairs": 22,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13410",
+        "num_tokens": 58,
+        "num_pairs": 57,
+        "num_unique_pairs": 41,
+        "repetition_ratio": 0.2807017543859649,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07266",
+        "num_tokens": 228,
+        "num_pairs": 227,
+        "num_unique_pairs": 175,
+        "repetition_ratio": 0.2290748898678414,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10408",
+        "num_tokens": 182,
+        "num_pairs": 181,
+        "num_unique_pairs": 101,
+        "repetition_ratio": 0.4419889502762431,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13339",
+        "num_tokens": 37,
+        "num_pairs": 36,
+        "num_unique_pairs": 33,
+        "repetition_ratio": 0.08333333333333333,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13292",
+        "num_tokens": 16,
+        "num_pairs": 15,
+        "num_unique_pairs": 15,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13068",
+        "num_tokens": 54,
+        "num_pairs": 53,
+        "num_unique_pairs": 33,
+        "repetition_ratio": 0.37735849056603776,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08911",
+        "num_tokens": 342,
+        "num_pairs": 341,
+        "num_unique_pairs": 154,
+        "repetition_ratio": 0.5483870967741935,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13555",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 61,
+        "repetition_ratio": 0.9602605863192183,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02725",
+        "num_tokens": 324,
+        "num_pairs": 323,
+        "num_unique_pairs": 186,
+        "repetition_ratio": 0.4241486068111455,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01054",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 189,
+        "repetition_ratio": 0.8768729641693811,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02628",
+        "num_tokens": 101,
+        "num_pairs": 100,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.26,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05231",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 166,
+        "repetition_ratio": 0.89185667752443,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11030",
+        "num_tokens": 31,
+        "num_pairs": 30,
+        "num_unique_pairs": 30,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05398",
+        "num_tokens": 238,
+        "num_pairs": 237,
+        "num_unique_pairs": 149,
+        "repetition_ratio": 0.37130801687763715,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07605",
+        "num_tokens": 124,
+        "num_pairs": 123,
+        "num_unique_pairs": 90,
+        "repetition_ratio": 0.2682926829268293,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05324",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.9420195439739414,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12579",
+        "num_tokens": 146,
+        "num_pairs": 145,
+        "num_unique_pairs": 106,
+        "repetition_ratio": 0.2689655172413793,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01118",
+        "num_tokens": 219,
+        "num_pairs": 218,
+        "num_unique_pairs": 79,
+        "repetition_ratio": 0.6376146788990825,
+        "excluded": true
+      },
+      {
+        "id": "dolly-07971",
+        "num_tokens": 52,
+        "num_pairs": 51,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.27450980392156865,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11413",
+        "num_tokens": 14,
+        "num_pairs": 13,
+        "num_unique_pairs": 13,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03239",
+        "num_tokens": 92,
+        "num_pairs": 91,
+        "num_unique_pairs": 45,
+        "repetition_ratio": 0.5054945054945055,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13445",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 110,
+        "repetition_ratio": 0.9283387622149837,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12418",
+        "num_tokens": 209,
+        "num_pairs": 208,
+        "num_unique_pairs": 163,
+        "repetition_ratio": 0.21634615384615385,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07936",
+        "num_tokens": 269,
+        "num_pairs": 268,
+        "num_unique_pairs": 115,
+        "repetition_ratio": 0.5708955223880597,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00170",
+        "num_tokens": 110,
+        "num_pairs": 109,
+        "num_unique_pairs": 91,
+        "repetition_ratio": 0.1651376146788991,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09108",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 44,
+        "repetition_ratio": 0.3125,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06019",
+        "num_tokens": 185,
+        "num_pairs": 184,
+        "num_unique_pairs": 93,
+        "repetition_ratio": 0.4945652173913043,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02032",
+        "num_tokens": 46,
+        "num_pairs": 45,
+        "num_unique_pairs": 31,
+        "repetition_ratio": 0.3111111111111111,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01183",
+        "num_tokens": 37,
+        "num_pairs": 36,
+        "num_unique_pairs": 35,
+        "repetition_ratio": 0.027777777777777776,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08934",
+        "num_tokens": 293,
+        "num_pairs": 292,
+        "num_unique_pairs": 181,
+        "repetition_ratio": 0.3801369863013699,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09988",
+        "num_tokens": 363,
+        "num_pairs": 362,
+        "num_unique_pairs": 107,
+        "repetition_ratio": 0.7044198895027625,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02139",
+        "num_tokens": 356,
+        "num_pairs": 355,
+        "num_unique_pairs": 148,
+        "repetition_ratio": 0.5830985915492958,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08401",
+        "num_tokens": 166,
+        "num_pairs": 165,
+        "num_unique_pairs": 95,
+        "repetition_ratio": 0.42424242424242425,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14265",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 21,
+        "repetition_ratio": 0.9863192182410423,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09609",
+        "num_tokens": 194,
+        "num_pairs": 193,
+        "num_unique_pairs": 41,
+        "repetition_ratio": 0.7875647668393783,
+        "excluded": true
+      },
+      {
+        "id": "dolly-10197",
+        "num_tokens": 21,
+        "num_pairs": 20,
+        "num_unique_pairs": 18,
+        "repetition_ratio": 0.1,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14697",
+        "num_tokens": 170,
+        "num_pairs": 169,
+        "num_unique_pairs": 77,
+        "repetition_ratio": 0.5443786982248521,
+        "excluded": true
+      },
+      {
+        "id": "dolly-07122",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 58,
+        "repetition_ratio": 0.962214983713355,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06600",
+        "num_tokens": 43,
+        "num_pairs": 42,
+        "num_unique_pairs": 38,
+        "repetition_ratio": 0.09523809523809523,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13610",
+        "num_tokens": 370,
+        "num_pairs": 369,
+        "num_unique_pairs": 80,
+        "repetition_ratio": 0.7831978319783198,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11445",
+        "num_tokens": 194,
+        "num_pairs": 193,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.616580310880829,
+        "excluded": true
+      },
+      {
+        "id": "dolly-07427",
+        "num_tokens": 83,
+        "num_pairs": 82,
+        "num_unique_pairs": 73,
+        "repetition_ratio": 0.10975609756097561,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08999",
+        "num_tokens": 150,
+        "num_pairs": 149,
+        "num_unique_pairs": 55,
+        "repetition_ratio": 0.6308724832214765,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08202",
+        "num_tokens": 115,
+        "num_pairs": 114,
+        "num_unique_pairs": 82,
+        "repetition_ratio": 0.2807017543859649,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01593",
+        "num_tokens": 39,
+        "num_pairs": 38,
+        "num_unique_pairs": 33,
+        "repetition_ratio": 0.13157894736842105,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00990",
+        "num_tokens": 100,
+        "num_pairs": 99,
+        "num_unique_pairs": 76,
+        "repetition_ratio": 0.23232323232323232,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14972",
+        "num_tokens": 209,
+        "num_pairs": 208,
+        "num_unique_pairs": 158,
+        "repetition_ratio": 0.2403846153846154,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05528",
+        "num_tokens": 49,
+        "num_pairs": 48,
+        "num_unique_pairs": 42,
+        "repetition_ratio": 0.125,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14539",
+        "num_tokens": 43,
+        "num_pairs": 42,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.11904761904761904,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08595",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 82,
+        "repetition_ratio": 0.9465798045602606,
+        "excluded": true
+      },
+      {
+        "id": "dolly-10519",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 56,
+        "repetition_ratio": 0.9635179153094463,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09563",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 148,
+        "repetition_ratio": 0.9035830618892509,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06895",
+        "num_tokens": 47,
+        "num_pairs": 46,
+        "num_unique_pairs": 43,
+        "repetition_ratio": 0.06521739130434782,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12916",
+        "num_tokens": 224,
+        "num_pairs": 223,
+        "num_unique_pairs": 101,
+        "repetition_ratio": 0.547085201793722,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02451",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.9824104234527687,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00636",
+        "num_tokens": 15,
+        "num_pairs": 14,
+        "num_unique_pairs": 14,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06006",
+        "num_tokens": 140,
+        "num_pairs": 139,
+        "num_unique_pairs": 83,
+        "repetition_ratio": 0.4028776978417266,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08319",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 51,
+        "repetition_ratio": 0.9667752442996743,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13544",
+        "num_tokens": 262,
+        "num_pairs": 261,
+        "num_unique_pairs": 177,
+        "repetition_ratio": 0.3218390804597701,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06238",
+        "num_tokens": 219,
+        "num_pairs": 218,
+        "num_unique_pairs": 169,
+        "repetition_ratio": 0.22477064220183487,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04190",
+        "num_tokens": 45,
+        "num_pairs": 44,
+        "num_unique_pairs": 44,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06824",
+        "num_tokens": 255,
+        "num_pairs": 254,
+        "num_unique_pairs": 171,
+        "repetition_ratio": 0.32677165354330706,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14842",
+        "num_tokens": 23,
+        "num_pairs": 22,
+        "num_unique_pairs": 20,
+        "repetition_ratio": 0.09090909090909091,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13162",
+        "num_tokens": 19,
+        "num_pairs": 18,
+        "num_unique_pairs": 17,
+        "repetition_ratio": 0.05555555555555555,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00803",
+        "num_tokens": 184,
+        "num_pairs": 183,
+        "num_unique_pairs": 133,
+        "repetition_ratio": 0.273224043715847,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01653",
+        "num_tokens": 76,
+        "num_pairs": 75,
+        "num_unique_pairs": 66,
+        "repetition_ratio": 0.12,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05312",
+        "num_tokens": 104,
+        "num_pairs": 103,
+        "num_unique_pairs": 95,
+        "repetition_ratio": 0.07766990291262135,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10992",
+        "num_tokens": 151,
+        "num_pairs": 150,
+        "num_unique_pairs": 105,
+        "repetition_ratio": 0.3,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05352",
+        "num_tokens": 206,
+        "num_pairs": 205,
+        "num_unique_pairs": 136,
+        "repetition_ratio": 0.33658536585365856,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03231",
+        "num_tokens": 37,
+        "num_pairs": 36,
+        "num_unique_pairs": 35,
+        "repetition_ratio": 0.027777777777777776,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06932",
+        "num_tokens": 76,
+        "num_pairs": 75,
+        "num_unique_pairs": 59,
+        "repetition_ratio": 0.21333333333333335,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08607",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 188,
+        "repetition_ratio": 0.8775244299674267,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09288",
+        "num_tokens": 106,
+        "num_pairs": 105,
+        "num_unique_pairs": 55,
+        "repetition_ratio": 0.47619047619047616,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07944",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 140,
+        "repetition_ratio": 0.9087947882736156,
+        "excluded": true
+      },
+      {
+        "id": "dolly-13102",
+        "num_tokens": 40,
+        "num_pairs": 39,
+        "num_unique_pairs": 34,
+        "repetition_ratio": 0.1282051282051282,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05388",
+        "num_tokens": 29,
+        "num_pairs": 28,
+        "num_unique_pairs": 28,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14235",
+        "num_tokens": 111,
+        "num_pairs": 110,
+        "num_unique_pairs": 87,
+        "repetition_ratio": 0.20909090909090908,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07763",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.9824104234527687,
+        "excluded": true
+      },
+      {
+        "id": "dolly-10500",
+        "num_tokens": 43,
+        "num_pairs": 42,
+        "num_unique_pairs": 38,
+        "repetition_ratio": 0.09523809523809523,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08355",
+        "num_tokens": 81,
+        "num_pairs": 80,
+        "num_unique_pairs": 71,
+        "repetition_ratio": 0.1125,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00609",
+        "num_tokens": 67,
+        "num_pairs": 66,
+        "num_unique_pairs": 35,
+        "repetition_ratio": 0.4696969696969697,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06786",
+        "num_tokens": 138,
+        "num_pairs": 137,
+        "num_unique_pairs": 86,
+        "repetition_ratio": 0.3722627737226277,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04857",
+        "num_tokens": 95,
+        "num_pairs": 94,
+        "num_unique_pairs": 80,
+        "repetition_ratio": 0.14893617021276595,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07633",
+        "num_tokens": 69,
+        "num_pairs": 68,
+        "num_unique_pairs": 53,
+        "repetition_ratio": 0.22058823529411764,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00179",
+        "num_tokens": 171,
+        "num_pairs": 170,
+        "num_unique_pairs": 104,
+        "repetition_ratio": 0.38823529411764707,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11386",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 169,
+        "repetition_ratio": 0.8899022801302932,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02069",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 94,
+        "repetition_ratio": 0.9387622149837134,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09439",
+        "num_tokens": 157,
+        "num_pairs": 156,
+        "num_unique_pairs": 134,
+        "repetition_ratio": 0.14102564102564102,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12065",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 169,
+        "repetition_ratio": 0.8899022801302932,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00148",
+        "num_tokens": 337,
+        "num_pairs": 336,
+        "num_unique_pairs": 91,
+        "repetition_ratio": 0.7291666666666666,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08451",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 144,
+        "repetition_ratio": 0.9061889250814332,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02687",
+        "num_tokens": 34,
+        "num_pairs": 33,
+        "num_unique_pairs": 26,
+        "repetition_ratio": 0.21212121212121213,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08416",
+        "num_tokens": 258,
+        "num_pairs": 257,
+        "num_unique_pairs": 196,
+        "repetition_ratio": 0.23735408560311283,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08211",
+        "num_tokens": 63,
+        "num_pairs": 62,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.08064516129032258,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01260",
+        "num_tokens": 20,
+        "num_pairs": 19,
+        "num_unique_pairs": 18,
+        "repetition_ratio": 0.05263157894736842,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12186",
+        "num_tokens": 31,
+        "num_pairs": 30,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.1,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07635",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 61,
+        "repetition_ratio": 0.9602605863192183,
+        "excluded": true
+      },
+      {
+        "id": "dolly-10037",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 153,
+        "repetition_ratio": 0.9003257328990228,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06110",
+        "num_tokens": 82,
+        "num_pairs": 81,
+        "num_unique_pairs": 66,
+        "repetition_ratio": 0.18518518518518517,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08268",
+        "num_tokens": 79,
+        "num_pairs": 78,
+        "num_unique_pairs": 65,
+        "repetition_ratio": 0.16666666666666666,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01723",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 231,
+        "repetition_ratio": 0.8495114006514658,
+        "excluded": true
+      },
+      {
+        "id": "dolly-03319",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 20,
+        "repetition_ratio": 0.9869706840390879,
+        "excluded": true
+      },
+      {
+        "id": "dolly-08546",
+        "num_tokens": 17,
+        "num_pairs": 16,
+        "num_unique_pairs": 15,
+        "repetition_ratio": 0.0625,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12885",
+        "num_tokens": 246,
+        "num_pairs": 245,
+        "num_unique_pairs": 180,
+        "repetition_ratio": 0.2653061224489796,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03709",
+        "num_tokens": 109,
+        "num_pairs": 108,
+        "num_unique_pairs": 94,
+        "repetition_ratio": 0.12962962962962962,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00852",
+        "num_tokens": 36,
+        "num_pairs": 35,
+        "num_unique_pairs": 30,
+        "repetition_ratio": 0.14285714285714285,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05067",
+        "num_tokens": 79,
+        "num_pairs": 78,
+        "num_unique_pairs": 72,
+        "repetition_ratio": 0.07692307692307693,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11665",
+        "num_tokens": 208,
+        "num_pairs": 207,
+        "num_unique_pairs": 146,
+        "repetition_ratio": 0.2946859903381642,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14465",
+        "num_tokens": 38,
+        "num_pairs": 37,
+        "num_unique_pairs": 27,
+        "repetition_ratio": 0.2702702702702703,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09375",
+        "num_tokens": 68,
+        "num_pairs": 67,
+        "num_unique_pairs": 44,
+        "repetition_ratio": 0.34328358208955223,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01309",
+        "num_tokens": 92,
+        "num_pairs": 91,
+        "num_unique_pairs": 83,
+        "repetition_ratio": 0.08791208791208792,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07407",
+        "num_tokens": 706,
+        "num_pairs": 705,
+        "num_unique_pairs": 135,
+        "repetition_ratio": 0.8085106382978723,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09062",
+        "num_tokens": 227,
+        "num_pairs": 226,
+        "num_unique_pairs": 123,
+        "repetition_ratio": 0.4557522123893805,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03278",
+        "num_tokens": 105,
+        "num_pairs": 104,
+        "num_unique_pairs": 37,
+        "repetition_ratio": 0.6442307692307693,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05234",
+        "num_tokens": 185,
+        "num_pairs": 184,
+        "num_unique_pairs": 123,
+        "repetition_ratio": 0.33152173913043476,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04853",
+        "num_tokens": 373,
+        "num_pairs": 372,
+        "num_unique_pairs": 232,
+        "repetition_ratio": 0.3763440860215054,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13936",
+        "num_tokens": 183,
+        "num_pairs": 182,
+        "num_unique_pairs": 160,
+        "repetition_ratio": 0.12087912087912088,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09420",
+        "num_tokens": 120,
+        "num_pairs": 119,
+        "num_unique_pairs": 64,
+        "repetition_ratio": 0.46218487394957986,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12124",
+        "num_tokens": 80,
+        "num_pairs": 79,
+        "num_unique_pairs": 74,
+        "repetition_ratio": 0.06329113924050633,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02816",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 87,
+        "repetition_ratio": 0.9433224755700326,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01411",
+        "num_tokens": 67,
+        "num_pairs": 66,
+        "num_unique_pairs": 58,
+        "repetition_ratio": 0.12121212121212122,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08114",
+        "num_tokens": 36,
+        "num_pairs": 35,
+        "num_unique_pairs": 35,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09430",
+        "num_tokens": 15,
+        "num_pairs": 14,
+        "num_unique_pairs": 14,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10389",
+        "num_tokens": 13,
+        "num_pairs": 12,
+        "num_unique_pairs": 12,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03119",
+        "num_tokens": 58,
+        "num_pairs": 57,
+        "num_unique_pairs": 46,
+        "repetition_ratio": 0.19298245614035087,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02469",
+        "num_tokens": 53,
+        "num_pairs": 52,
+        "num_unique_pairs": 43,
+        "repetition_ratio": 0.17307692307692307,
+        "excluded": false
+      },
+      {
+        "id": "dolly-07780",
+        "num_tokens": 120,
+        "num_pairs": 119,
+        "num_unique_pairs": 85,
+        "repetition_ratio": 0.2857142857142857,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03916",
+        "num_tokens": 255,
+        "num_pairs": 254,
+        "num_unique_pairs": 175,
+        "repetition_ratio": 0.3110236220472441,
+        "excluded": false
+      },
+      {
+        "id": "dolly-08222",
+        "num_tokens": 75,
+        "num_pairs": 74,
+        "num_unique_pairs": 45,
+        "repetition_ratio": 0.3918918918918919,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01615",
+        "num_tokens": 60,
+        "num_pairs": 59,
+        "num_unique_pairs": 42,
+        "repetition_ratio": 0.288135593220339,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12812",
+        "num_tokens": 96,
+        "num_pairs": 95,
+        "num_unique_pairs": 58,
+        "repetition_ratio": 0.3894736842105263,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11437",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 135,
+        "repetition_ratio": 0.9120521172638436,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12001",
+        "num_tokens": 140,
+        "num_pairs": 139,
+        "num_unique_pairs": 96,
+        "repetition_ratio": 0.30935251798561153,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09442",
+        "num_tokens": 17,
+        "num_pairs": 16,
+        "num_unique_pairs": 15,
+        "repetition_ratio": 0.0625,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11241",
+        "num_tokens": 84,
+        "num_pairs": 83,
+        "num_unique_pairs": 80,
+        "repetition_ratio": 0.03614457831325301,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14947",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 142,
+        "repetition_ratio": 0.9074918566775244,
+        "excluded": true
+      },
+      {
+        "id": "dolly-03624",
+        "num_tokens": 46,
+        "num_pairs": 45,
+        "num_unique_pairs": 31,
+        "repetition_ratio": 0.3111111111111111,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14069",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 144,
+        "repetition_ratio": 0.9061889250814332,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05632",
+        "num_tokens": 62,
+        "num_pairs": 61,
+        "num_unique_pairs": 56,
+        "repetition_ratio": 0.08196721311475409,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13510",
+        "num_tokens": 28,
+        "num_pairs": 27,
+        "num_unique_pairs": 20,
+        "repetition_ratio": 0.25925925925925924,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02684",
+        "num_tokens": 14,
+        "num_pairs": 13,
+        "num_unique_pairs": 13,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06631",
+        "num_tokens": 347,
+        "num_pairs": 346,
+        "num_unique_pairs": 214,
+        "repetition_ratio": 0.3815028901734104,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10153",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 139,
+        "repetition_ratio": 0.9094462540716612,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06628",
+        "num_tokens": 65,
+        "num_pairs": 64,
+        "num_unique_pairs": 60,
+        "repetition_ratio": 0.0625,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09735",
+        "num_tokens": 126,
+        "num_pairs": 125,
+        "num_unique_pairs": 81,
+        "repetition_ratio": 0.352,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09330",
+        "num_tokens": 111,
+        "num_pairs": 110,
+        "num_unique_pairs": 67,
+        "repetition_ratio": 0.39090909090909093,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03998",
+        "num_tokens": 549,
+        "num_pairs": 548,
+        "num_unique_pairs": 100,
+        "repetition_ratio": 0.8175182481751825,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12034",
+        "num_tokens": 47,
+        "num_pairs": 46,
+        "num_unique_pairs": 46,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09039",
+        "num_tokens": 152,
+        "num_pairs": 151,
+        "num_unique_pairs": 114,
+        "repetition_ratio": 0.24503311258278146,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11182",
+        "num_tokens": 74,
+        "num_pairs": 73,
+        "num_unique_pairs": 67,
+        "repetition_ratio": 0.0821917808219178,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12273",
+        "num_tokens": 75,
+        "num_pairs": 74,
+        "num_unique_pairs": 64,
+        "repetition_ratio": 0.13513513513513514,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03136",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 35,
+        "repetition_ratio": 0.9771986970684039,
+        "excluded": true
+      },
+      {
+        "id": "dolly-03067",
+        "num_tokens": 27,
+        "num_pairs": 26,
+        "num_unique_pairs": 25,
+        "repetition_ratio": 0.038461538461538464,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13829",
+        "num_tokens": 25,
+        "num_pairs": 24,
+        "num_unique_pairs": 24,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-10476",
+        "num_tokens": 85,
+        "num_pairs": 84,
+        "num_unique_pairs": 76,
+        "repetition_ratio": 0.09523809523809523,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05864",
+        "num_tokens": 53,
+        "num_pairs": 52,
+        "num_unique_pairs": 43,
+        "repetition_ratio": 0.17307692307692307,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11047",
+        "num_tokens": 22,
+        "num_pairs": 21,
+        "num_unique_pairs": 13,
+        "repetition_ratio": 0.38095238095238093,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01739",
+        "num_tokens": 64,
+        "num_pairs": 63,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.09523809523809523,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00407",
+        "num_tokens": 132,
+        "num_pairs": 131,
+        "num_unique_pairs": 91,
+        "repetition_ratio": 0.3053435114503817,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09175",
+        "num_tokens": 133,
+        "num_pairs": 132,
+        "num_unique_pairs": 101,
+        "repetition_ratio": 0.23484848484848486,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02274",
+        "num_tokens": 101,
+        "num_pairs": 100,
+        "num_unique_pairs": 68,
+        "repetition_ratio": 0.32,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02008",
+        "num_tokens": 118,
+        "num_pairs": 117,
+        "num_unique_pairs": 82,
+        "repetition_ratio": 0.29914529914529914,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02059",
+        "num_tokens": 344,
+        "num_pairs": 343,
+        "num_unique_pairs": 145,
+        "repetition_ratio": 0.577259475218659,
+        "excluded": true
+      },
+      {
+        "id": "dolly-02916",
+        "num_tokens": 103,
+        "num_pairs": 102,
+        "num_unique_pairs": 89,
+        "repetition_ratio": 0.12745098039215685,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09816",
+        "num_tokens": 277,
+        "num_pairs": 276,
+        "num_unique_pairs": 123,
+        "repetition_ratio": 0.5543478260869565,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05810",
+        "num_tokens": 236,
+        "num_pairs": 235,
+        "num_unique_pairs": 140,
+        "repetition_ratio": 0.40425531914893614,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00278",
+        "num_tokens": 231,
+        "num_pairs": 230,
+        "num_unique_pairs": 119,
+        "repetition_ratio": 0.4826086956521739,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05355",
+        "num_tokens": 92,
+        "num_pairs": 91,
+        "num_unique_pairs": 52,
+        "repetition_ratio": 0.42857142857142855,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14900",
+        "num_tokens": 136,
+        "num_pairs": 135,
+        "num_unique_pairs": 56,
+        "repetition_ratio": 0.5851851851851851,
+        "excluded": true
+      },
+      {
+        "id": "dolly-01353",
+        "num_tokens": 206,
+        "num_pairs": 205,
+        "num_unique_pairs": 88,
+        "repetition_ratio": 0.5707317073170731,
+        "excluded": true
+      },
+      {
+        "id": "dolly-12693",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 264,
+        "repetition_ratio": 0.8280130293159609,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06970",
+        "num_tokens": 103,
+        "num_pairs": 102,
+        "num_unique_pairs": 48,
+        "repetition_ratio": 0.5294117647058824,
+        "excluded": true
+      },
+      {
+        "id": "dolly-00571",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 238,
+        "repetition_ratio": 0.8449511400651466,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05634",
+        "num_tokens": 146,
+        "num_pairs": 145,
+        "num_unique_pairs": 60,
+        "repetition_ratio": 0.5862068965517241,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11106",
+        "num_tokens": 275,
+        "num_pairs": 274,
+        "num_unique_pairs": 177,
+        "repetition_ratio": 0.354014598540146,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06838",
+        "num_tokens": 59,
+        "num_pairs": 58,
+        "num_unique_pairs": 57,
+        "repetition_ratio": 0.017241379310344827,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02500",
+        "num_tokens": 61,
+        "num_pairs": 60,
+        "num_unique_pairs": 53,
+        "repetition_ratio": 0.11666666666666667,
+        "excluded": false
+      },
+      {
+        "id": "dolly-09695",
+        "num_tokens": 140,
+        "num_pairs": 139,
+        "num_unique_pairs": 45,
+        "repetition_ratio": 0.6762589928057554,
+        "excluded": true
+      },
+      {
+        "id": "dolly-05386",
+        "num_tokens": 121,
+        "num_pairs": 120,
+        "num_unique_pairs": 102,
+        "repetition_ratio": 0.15,
+        "excluded": false
+      },
+      {
+        "id": "dolly-00182",
+        "num_tokens": 89,
+        "num_pairs": 88,
+        "num_unique_pairs": 60,
+        "repetition_ratio": 0.3181818181818182,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03360",
+        "num_tokens": 141,
+        "num_pairs": 140,
+        "num_unique_pairs": 114,
+        "repetition_ratio": 0.18571428571428572,
+        "excluded": false
+      },
+      {
+        "id": "dolly-02991",
+        "num_tokens": 164,
+        "num_pairs": 163,
+        "num_unique_pairs": 131,
+        "repetition_ratio": 0.19631901840490798,
+        "excluded": false
+      },
+      {
+        "id": "dolly-06562",
+        "num_tokens": 47,
+        "num_pairs": 46,
+        "num_unique_pairs": 44,
+        "repetition_ratio": 0.043478260869565216,
+        "excluded": false
+      },
+      {
+        "id": "dolly-03113",
+        "num_tokens": 131,
+        "num_pairs": 130,
+        "num_unique_pairs": 63,
+        "repetition_ratio": 0.5153846153846153,
+        "excluded": true
+      },
+      {
+        "id": "dolly-11314",
+        "num_tokens": 55,
+        "num_pairs": 54,
+        "num_unique_pairs": 48,
+        "repetition_ratio": 0.1111111111111111,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01356",
+        "num_tokens": 100,
+        "num_pairs": 99,
+        "num_unique_pairs": 67,
+        "repetition_ratio": 0.32323232323232326,
+        "excluded": false
+      },
+      {
+        "id": "dolly-01718",
+        "num_tokens": 53,
+        "num_pairs": 52,
+        "num_unique_pairs": 52,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-11440",
+        "num_tokens": 33,
+        "num_pairs": 32,
+        "num_unique_pairs": 31,
+        "repetition_ratio": 0.03125,
+        "excluded": false
+      },
+      {
+        "id": "dolly-14702",
+        "num_tokens": 33,
+        "num_pairs": 32,
+        "num_unique_pairs": 24,
+        "repetition_ratio": 0.25,
+        "excluded": false
+      },
+      {
+        "id": "dolly-12236",
+        "num_tokens": 1536,
+        "num_pairs": 1535,
+        "num_unique_pairs": 29,
+        "repetition_ratio": 0.9811074918566776,
+        "excluded": true
+      },
+      {
+        "id": "dolly-09299",
+        "num_tokens": 147,
+        "num_pairs": 146,
+        "num_unique_pairs": 77,
+        "repetition_ratio": 0.4726027397260274,
+        "excluded": false
+      },
+      {
+        "id": "dolly-05393",
+        "num_tokens": 50,
+        "num_pairs": 49,
+        "num_unique_pairs": 49,
+        "repetition_ratio": 0.0,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13235",
+        "num_tokens": 87,
+        "num_pairs": 86,
+        "num_unique_pairs": 50,
+        "repetition_ratio": 0.4186046511627907,
+        "excluded": false
+      },
+      {
+        "id": "dolly-13039",
+        "num_tokens": 187,
+        "num_pairs": 186,
+        "num_unique_pairs": 124,
+        "repetition_ratio": 0.3333333333333333,
+        "excluded": false
+      },
+      {
+        "id": "dolly-04223",
+        "num_tokens": 195,
+        "num_pairs": 194,
+        "num_unique_pairs": 73,
+        "repetition_ratio": 0.6237113402061856,
+        "excluded": true
+      },
+      {
+        "id": "dolly-06101",
+        "num_tokens": 100,
+        "num_pairs": 99,
+        "num_unique_pairs": 93,
+        "repetition_ratio": 0.06060606060606061,
+        "excluded": false
+      }
+    ]
+  },
+  "num_answers": 368,
+  "total_answer_tokens": 38368,
+  "budgets": {
+    "1000": {
+      "group_token_count": 1000,
+      "scored_tokens_per_group": 999,
+      "num_groups": 38,
+      "total_answer_tokens": 38368,
+      "discarded_tail_tokens": 368,
+      "median_p_value": 0.37639439736415636,
+      "median_log10_p_value": -0.4243568496760772,
+      "status": "ok",
+      "groups": [
+        {
+          "index": 0,
+          "start_token": 0,
+          "end_token": 1000,
+          "num_tokens_scored": 999,
+          "green_tokens": 508,
+          "green_fraction": 0.5085085085085085,
+          "z_score": 0.5378561975930828,
+          "p_value": 0.2953381653567688,
+          "log10_p_value": -0.5296804272887716
+        },
+        {
+          "index": 1,
+          "start_token": 1000,
+          "end_token": 2000,
+          "num_tokens_scored": 999,
+          "green_tokens": 519,
+          "green_fraction": 0.5195195195195195,
+          "z_score": 1.2339053944782488,
+          "p_value": 0.10861907957743243,
+          "log10_p_value": -0.9640938816772133
+        },
+        {
+          "index": 2,
+          "start_token": 2000,
+          "end_token": 3000,
+          "num_tokens_scored": 999,
+          "green_tokens": 470,
+          "green_fraction": 0.47047047047047047,
+          "z_score": -1.8666773916465815,
+          "p_value": 0.9690266736087463,
+          "log10_p_value": -0.013664268313883739
+        },
+        {
+          "index": 3,
+          "start_token": 3000,
+          "end_token": 4000,
+          "num_tokens_scored": 999,
+          "green_tokens": 508,
+          "green_fraction": 0.5085085085085085,
+          "z_score": 0.5378561975930828,
+          "p_value": 0.2953381653567688,
+          "log10_p_value": -0.5296804272887716
+        },
+        {
+          "index": 4,
+          "start_token": 4000,
+          "end_token": 5000,
+          "num_tokens_scored": 999,
+          "green_tokens": 488,
+          "green_fraction": 0.48848848848848847,
+          "z_score": -0.7276877967435826,
+          "p_value": 0.7665976389017798,
+          "log10_p_value": -0.11543252269385997
+        },
+        {
+          "index": 5,
+          "start_token": 5000,
+          "end_token": 6000,
+          "num_tokens_scored": 999,
+          "green_tokens": 544,
+          "green_fraction": 0.5445445445445446,
+          "z_score": 2.8158353873990807,
+          "p_value": 0.0024325293609298213,
+          "log10_p_value": -2.6139419090399394
+        },
+        {
+          "index": 6,
+          "start_token": 6000,
+          "end_token": 7000,
+          "num_tokens_scored": 999,
+          "green_tokens": 495,
+          "green_fraction": 0.4954954954954955,
+          "z_score": -0.2847473987257497,
+          "p_value": 0.6120811628910349,
+          "log10_p_value": -0.2131909859286221
+        },
+        {
+          "index": 7,
+          "start_token": 7000,
+          "end_token": 8000,
+          "num_tokens_scored": 999,
+          "green_tokens": 508,
+          "green_fraction": 0.5085085085085085,
+          "z_score": 0.5378561975930828,
+          "p_value": 0.2953381653567688,
+          "log10_p_value": -0.5296804272887716
+        },
+        {
+          "index": 8,
+          "start_token": 8000,
+          "end_token": 9000,
+          "num_tokens_scored": 999,
+          "green_tokens": 509,
+          "green_fraction": 0.5095095095095095,
+          "z_score": 0.6011333973099161,
+          "p_value": 0.2738755703503161,
+          "log10_p_value": -0.5624467050049959
+        },
+        {
+          "index": 9,
+          "start_token": 9000,
+          "end_token": 10000,
+          "num_tokens_scored": 999,
+          "green_tokens": 477,
+          "green_fraction": 0.4774774774774775,
+          "z_score": -1.4237369936287485,
+          "p_value": 0.9227386896857669,
+          "log10_p_value": -0.03492126939122037
+        },
+        {
+          "index": 10,
+          "start_token": 10000,
+          "end_token": 11000,
+          "num_tokens_scored": 999,
+          "green_tokens": 476,
+          "green_fraction": 0.47647647647647645,
+          "z_score": -1.4870141933455818,
+          "p_value": 0.9314944688347626,
+          "log10_p_value": -0.030819719577908196
+        },
+        {
+          "index": 11,
+          "start_token": 11000,
+          "end_token": 12000,
+          "num_tokens_scored": 999,
+          "green_tokens": 450,
+          "green_fraction": 0.45045045045045046,
+          "z_score": -3.132221385983247,
+          "p_value": 0.9991325549889012,
+          "log10_p_value": -0.00037689007102381395
+        },
+        {
+          "index": 12,
+          "start_token": 12000,
+          "end_token": 13000,
+          "num_tokens_scored": 999,
+          "green_tokens": 487,
+          "green_fraction": 0.4874874874874875,
+          "z_score": -0.7909649964604158,
+          "p_value": 0.7855177910255231,
+          "log10_p_value": -0.10484397426918546
+        },
+        {
+          "index": 13,
+          "start_token": 13000,
+          "end_token": 14000,
+          "num_tokens_scored": 999,
+          "green_tokens": 510,
+          "green_fraction": 0.5105105105105106,
+          "z_score": 0.6644105970267493,
+          "p_value": 0.2532137761343086,
+          "log10_p_value": -0.5965126701540546
+        },
+        {
+          "index": 14,
+          "start_token": 14000,
+          "end_token": 15000,
+          "num_tokens_scored": 999,
+          "green_tokens": 506,
+          "green_fraction": 0.5065065065065065,
+          "z_score": 0.41130179815941625,
+          "p_value": 0.34042562561467477,
+          "log10_p_value": -0.4679777557432465
+        },
+        {
+          "index": 15,
+          "start_token": 15000,
+          "end_token": 16000,
+          "num_tokens_scored": 999,
+          "green_tokens": 468,
+          "green_fraction": 0.46846846846846846,
+          "z_score": -1.993231791080248,
+          "p_value": 0.9768819642781279,
+          "log10_p_value": -0.010157908501838085
+        },
+        {
+          "index": 16,
+          "start_token": 16000,
+          "end_token": 17000,
+          "num_tokens_scored": 999,
+          "green_tokens": 490,
+          "green_fraction": 0.4904904904904905,
+          "z_score": -0.6011333973099161,
+          "p_value": 0.7261244296496838,
+          "log10_p_value": -0.13898895164168124
+        },
+        {
+          "index": 17,
+          "start_token": 17000,
+          "end_token": 18000,
+          "num_tokens_scored": 999,
+          "green_tokens": 487,
+          "green_fraction": 0.4874874874874875,
+          "z_score": -0.7909649964604158,
+          "p_value": 0.7855177910255231,
+          "log10_p_value": -0.10484397426918546
+        },
+        {
+          "index": 18,
+          "start_token": 18000,
+          "end_token": 19000,
+          "num_tokens_scored": 999,
+          "green_tokens": 443,
+          "green_fraction": 0.44344344344344344,
+          "z_score": -3.5751617840010796,
+          "p_value": 0.9998249943056003,
+          "log10_p_value": -7.601065872248776e-05
+        },
+        {
+          "index": 19,
+          "start_token": 19000,
+          "end_token": 20000,
+          "num_tokens_scored": 999,
+          "green_tokens": 543,
+          "green_fraction": 0.5435435435435435,
+          "z_score": 2.752558187682247,
+          "p_value": 0.002956581857094563,
+          "log10_p_value": -2.529210092449641
+        },
+        {
+          "index": 20,
+          "start_token": 20000,
+          "end_token": 21000,
+          "num_tokens_scored": 999,
+          "green_tokens": 533,
+          "green_fraction": 0.5335335335335335,
+          "z_score": 2.1197861905139144,
+          "p_value": 0.017012040204791058,
+          "log10_p_value": -1.7692435995826163
+        },
+        {
+          "index": 21,
+          "start_token": 21000,
+          "end_token": 22000,
+          "num_tokens_scored": 999,
+          "green_tokens": 466,
+          "green_fraction": 0.46646646646646645,
+          "z_score": -2.1197861905139144,
+          "p_value": 0.9829879597952089,
+          "log10_p_value": -0.007451801625163964
+        },
+        {
+          "index": 22,
+          "start_token": 22000,
+          "end_token": 23000,
+          "num_tokens_scored": 999,
+          "green_tokens": 503,
+          "green_fraction": 0.5035035035035035,
+          "z_score": 0.22147019900891646,
+          "p_value": 0.4123631691136379,
+          "log10_p_value": -0.3847201313735338
+        },
+        {
+          "index": 23,
+          "start_token": 23000,
+          "end_token": 24000,
+          "num_tokens_scored": 999,
+          "green_tokens": 510,
+          "green_fraction": 0.5105105105105106,
+          "z_score": 0.6644105970267493,
+          "p_value": 0.2532137761343086,
+          "log10_p_value": -0.5965126701540546
+        },
+        {
+          "index": 24,
+          "start_token": 24000,
+          "end_token": 25000,
+          "num_tokens_scored": 999,
+          "green_tokens": 473,
+          "green_fraction": 0.47347347347347346,
+          "z_score": -1.6768457924960816,
+          "p_value": 0.9532136797396964,
+          "log10_p_value": -0.02080973364321328
+        },
+        {
+          "index": 25,
+          "start_token": 25000,
+          "end_token": 26000,
+          "num_tokens_scored": 999,
+          "green_tokens": 510,
+          "green_fraction": 0.5105105105105106,
+          "z_score": 0.6644105970267493,
+          "p_value": 0.2532137761343086,
+          "log10_p_value": -0.5965126701540546
+        },
+        {
+          "index": 26,
+          "start_token": 26000,
+          "end_token": 27000,
+          "num_tokens_scored": 999,
+          "green_tokens": 506,
+          "green_fraction": 0.5065065065065065,
+          "z_score": 0.41130179815941625,
+          "p_value": 0.34042562561467477,
+          "log10_p_value": -0.4679777557432465
+        },
+        {
+          "index": 27,
+          "start_token": 27000,
+          "end_token": 28000,
+          "num_tokens_scored": 999,
+          "green_tokens": 454,
+          "green_fraction": 0.4544544544544545,
+          "z_score": -2.879112587115914,
+          "p_value": 0.9980060203176421,
+          "log10_p_value": -0.000866838890138727
+        },
+        {
+          "index": 28,
+          "start_token": 28000,
+          "end_token": 29000,
+          "num_tokens_scored": 999,
+          "green_tokens": 478,
+          "green_fraction": 0.47847847847847846,
+          "z_score": -1.3604597939119154,
+          "p_value": 0.9131577661041661,
+          "log10_p_value": -0.0394541830031607
+        },
+        {
+          "index": 29,
+          "start_token": 29000,
+          "end_token": 30000,
+          "num_tokens_scored": 999,
+          "green_tokens": 507,
+          "green_fraction": 0.5075075075075075,
+          "z_score": 0.4745789978762495,
+          "p_value": 0.31754353937718244,
+          "log10_p_value": -0.4981967188291176
+        },
+        {
+          "index": 30,
+          "start_token": 30000,
+          "end_token": 31000,
+          "num_tokens_scored": 999,
+          "green_tokens": 528,
+          "green_fraction": 0.5285285285285285,
+          "z_score": 1.8034001919297482,
+          "p_value": 0.0356626937535249,
+          "log10_p_value": -1.4477858558295569
+        },
+        {
+          "index": 31,
+          "start_token": 31000,
+          "end_token": 32000,
+          "num_tokens_scored": 999,
+          "green_tokens": 531,
+          "green_fraction": 0.5315315315315315,
+          "z_score": 1.993231791080248,
+          "p_value": 0.02311803572187208,
+          "log10_p_value": -1.6360490695331962
+        },
+        {
+          "index": 32,
+          "start_token": 32000,
+          "end_token": 33000,
+          "num_tokens_scored": 999,
+          "green_tokens": 497,
+          "green_fraction": 0.4974974974974975,
+          "z_score": -0.15819299929208316,
+          "p_value": 0.5628476399744019,
+          "log10_p_value": -0.24960915057209193
+        },
+        {
+          "index": 33,
+          "start_token": 33000,
+          "end_token": 34000,
+          "num_tokens_scored": 999,
+          "green_tokens": 441,
+          "green_fraction": 0.44144144144144143,
+          "z_score": -3.7017161834347463,
+          "p_value": 0.9998929269573879,
+          "log10_p_value": -4.650372125894349e-05
+        },
+        {
+          "index": 34,
+          "start_token": 34000,
+          "end_token": 35000,
+          "num_tokens_scored": 999,
+          "green_tokens": 518,
+          "green_fraction": 0.5185185185185185,
+          "z_score": 1.1706281947614154,
+          "p_value": 0.12087412957618554,
+          "log10_p_value": -0.9176666402853275
+        },
+        {
+          "index": 35,
+          "start_token": 35000,
+          "end_token": 36000,
+          "num_tokens_scored": 999,
+          "green_tokens": 536,
+          "green_fraction": 0.5365365365365365,
+          "z_score": 2.3096177896644146,
+          "p_value": 0.010454661914789517,
+          "log10_p_value": -1.9806900069319513
+        },
+        {
+          "index": 36,
+          "start_token": 36000,
+          "end_token": 37000,
+          "num_tokens_scored": 999,
+          "green_tokens": 478,
+          "green_fraction": 0.47847847847847846,
+          "z_score": -1.3604597939119154,
+          "p_value": 0.9131577661041661,
+          "log10_p_value": -0.0394541830031607
+        },
+        {
+          "index": 37,
+          "start_token": 37000,
+          "end_token": 38000,
+          "num_tokens_scored": 999,
+          "green_tokens": 508,
+          "green_fraction": 0.5085085085085085,
+          "z_score": 0.5378561975930828,
+          "p_value": 0.2953381653567688,
+          "log10_p_value": -0.5296804272887716
+        }
+      ]
+    },
+    "2000": {
+      "group_token_count": 2000,
+      "scored_tokens_per_group": 1999,
+      "num_groups": 19,
+      "total_answer_tokens": 38368,
+      "discarded_tail_tokens": 368,
+      "median_p_value": 0.7270413934455817,
+      "median_log10_p_value": -0.13844086227267768,
+      "status": "ok",
+      "groups": [
+        {
+          "index": 0,
+          "start_token": 0,
+          "end_token": 2000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1027,
+          "green_fraction": 0.5137568784392196,
+          "z_score": 1.2301449623171072,
+          "p_value": 0.10932141276534658,
+          "log10_p_value": -0.961294764536734
+        },
+        {
+          "index": 1,
+          "start_token": 2000,
+          "end_token": 4000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 978,
+          "green_fraction": 0.48924462231115556,
+          "z_score": -0.9617496978115565,
+          "p_value": 0.8319123242792164,
+          "log10_p_value": -0.07992244184406641
+        },
+        {
+          "index": 2,
+          "start_token": 4000,
+          "end_token": 6000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1033,
+          "green_fraction": 0.5167583791895948,
+          "z_score": 1.4985402268226578,
+          "p_value": 0.06699647466036092,
+          "log10_p_value": -1.1739480491772745
+        },
+        {
+          "index": 3,
+          "start_token": 6000,
+          "end_token": 8000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1003,
+          "green_fraction": 0.5017508754377189,
+          "z_score": 0.15656390429490455,
+          "p_value": 0.437794275922607,
+          "log10_p_value": -0.3587299210492138
+        },
+        {
+          "index": 4,
+          "start_token": 8000,
+          "end_token": 10000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 986,
+          "green_fraction": 0.4932466233116558,
+          "z_score": -0.6038893451374889,
+          "p_value": 0.7270413934455817,
+          "log10_p_value": -0.13844086227267768
+        },
+        {
+          "index": 5,
+          "start_token": 10000,
+          "end_token": 12000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 927,
+          "green_fraction": 0.4637318659329665,
+          "z_score": -3.243109446108737,
+          "p_value": 0.9994088360796285,
+          "log10_p_value": -0.00025681514592328916
+        },
+        {
+          "index": 6,
+          "start_token": 12000,
+          "end_token": 14000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 998,
+          "green_fraction": 0.4992496248124062,
+          "z_score": -0.06709881612638767,
+          "p_value": 0.5267484818163047,
+          "log10_p_value": -0.278396707432727
+        },
+        {
+          "index": 7,
+          "start_token": 14000,
+          "end_token": 16000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 975,
+          "green_fraction": 0.48774387193596797,
+          "z_score": -1.0959473300643319,
+          "p_value": 0.8634490876643497,
+          "log10_p_value": -0.06376326504301329
+        },
+        {
+          "index": 8,
+          "start_token": 16000,
+          "end_token": 18000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 977,
+          "green_fraction": 0.48874437218609307,
+          "z_score": -1.006482241895815,
+          "p_value": 0.8429081751325485,
+          "log10_p_value": -0.07421973404113089
+        },
+        {
+          "index": 9,
+          "start_token": 18000,
+          "end_token": 20000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 986,
+          "green_fraction": 0.4932466233116558,
+          "z_score": -0.6038893451374889,
+          "p_value": 0.7270413934455817,
+          "log10_p_value": -0.13844086227267768
+        },
+        {
+          "index": 10,
+          "start_token": 20000,
+          "end_token": 22000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1000,
+          "green_fraction": 0.5002501250625313,
+          "z_score": 0.02236627204212922,
+          "p_value": 0.4910778923145497,
+          "log10_p_value": -0.30884961679878353
+        },
+        {
+          "index": 11,
+          "start_token": 22000,
+          "end_token": 24000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1014,
+          "green_fraction": 0.5072536268134067,
+          "z_score": 0.6486218892217475,
+          "p_value": 0.25829140176469595,
+          "log10_p_value": -0.5878900507693816
+        },
+        {
+          "index": 12,
+          "start_token": 24000,
+          "end_token": 26000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 983,
+          "green_fraction": 0.4917458729364682,
+          "z_score": -0.7380869773902643,
+          "p_value": 0.769769201625194,
+          "log10_p_value": -0.11363946896473731
+        },
+        {
+          "index": 13,
+          "start_token": 26000,
+          "end_token": 28000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 961,
+          "green_fraction": 0.4807403701850925,
+          "z_score": -1.72220294724395,
+          "p_value": 0.9574836194235159,
+          "log10_p_value": -0.01886864718161641
+        },
+        {
+          "index": 14,
+          "start_token": 28000,
+          "end_token": 30000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 985,
+          "green_fraction": 0.4927463731865933,
+          "z_score": -0.6486218892217475,
+          "p_value": 0.741708598235304,
+          "log10_p_value": -0.1297666864129023
+        },
+        {
+          "index": 15,
+          "start_token": 30000,
+          "end_token": 32000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1060,
+          "green_fraction": 0.5302651325662832,
+          "z_score": 2.7063189170976356,
+          "p_value": 0.0034016837591278226,
+          "log10_p_value": -2.4683060634599556
+        },
+        {
+          "index": 16,
+          "start_token": 32000,
+          "end_token": 34000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 939,
+          "green_fraction": 0.46973486743371684,
+          "z_score": -2.7063189170976356,
+          "p_value": 0.9965983162408721,
+          "log10_p_value": -0.0014798509076026757
+        },
+        {
+          "index": 17,
+          "start_token": 34000,
+          "end_token": 36000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 1055,
+          "green_fraction": 0.5277638819409705,
+          "z_score": 2.4826561966763436,
+          "p_value": 0.006520344082470343,
+          "log10_p_value": -2.1857294856829137
+        },
+        {
+          "index": 18,
+          "start_token": 36000,
+          "end_token": 38000,
+          "num_tokens_scored": 1999,
+          "green_tokens": 986,
+          "green_fraction": 0.4932466233116558,
+          "z_score": -0.6038893451374889,
+          "p_value": 0.7270413934455817,
+          "log10_p_value": -0.13844086227267768
+        }
+      ]
+    },
+    "3000": {
+      "group_token_count": 3000,
+      "scored_tokens_per_group": 2999,
+      "num_groups": 12,
+      "total_answer_tokens": 38368,
+      "discarded_tail_tokens": 2368,
+      "median_p_value": 0.5363738092203686,
+      "median_log10_p_value": -0.27053243661605963,
+      "status": "ok",
+      "groups": [
+        {
+          "index": 0,
+          "start_token": 0,
+          "end_token": 3000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1497,
+          "green_fraction": 0.4991663887962654,
+          "z_score": -0.09130231123769969,
+          "p_value": 0.5363738092203686,
+          "log10_p_value": -0.27053243661605963
+        },
+        {
+          "index": 1,
+          "start_token": 3000,
+          "end_token": 6000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1542,
+          "green_fraction": 0.5141713904634878,
+          "z_score": 1.5521392910408947,
+          "p_value": 0.06031444919987407,
+          "log10_p_value": -1.2195786338622576
+        },
+        {
+          "index": 2,
+          "start_token": 6000,
+          "end_token": 9000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1512,
+          "green_fraction": 0.5041680560186729,
+          "z_score": 0.4565115561884984,
+          "p_value": 0.3240110813674266,
+          "log10_p_value": -0.48944013641552386
+        },
+        {
+          "index": 3,
+          "start_token": 9000,
+          "end_token": 12000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1404,
+          "green_fraction": 0.4681560520173391,
+          "z_score": -3.487748289280128,
+          "p_value": 0.9997564467905019,
+          "log10_p_value": -0.00010578669780272091
+        },
+        {
+          "index": 4,
+          "start_token": 12000,
+          "end_token": 15000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1505,
+          "green_fraction": 0.5018339446482161,
+          "z_score": 0.20086508472293932,
+          "p_value": 0.4204020348053462,
+          "log10_p_value": -0.376335190591952
+        },
+        {
+          "index": 5,
+          "start_token": 15000,
+          "end_token": 18000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1446,
+          "green_fraction": 0.48216072024008005,
+          "z_score": -1.9538694604867732,
+          "p_value": 0.9746416714628057,
+          "log10_p_value": -0.011155024003919335
+        },
+        {
+          "index": 6,
+          "start_token": 18000,
+          "end_token": 21000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1519,
+          "green_fraction": 0.5065021673891297,
+          "z_score": 0.7121580276540576,
+          "p_value": 0.23818346228963388,
+          "log10_p_value": -0.6230883960257452
+        },
+        {
+          "index": 7,
+          "start_token": 21000,
+          "end_token": 24000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1480,
+          "green_fraction": 0.49349783261087027,
+          "z_score": -0.7121580276540576,
+          "p_value": 0.7618165377103661,
+          "log10_p_value": -0.11814960379584206
+        },
+        {
+          "index": 8,
+          "start_token": 24000,
+          "end_token": 27000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1490,
+          "green_fraction": 0.4968322774258086,
+          "z_score": -0.3469487827032588,
+          "p_value": 0.6356851015434164,
+          "log10_p_value": -0.1967579669450416
+        },
+        {
+          "index": 9,
+          "start_token": 27000,
+          "end_token": 30000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1439,
+          "green_fraction": 0.4798266088696232,
+          "z_score": -2.2095159319523323,
+          "p_value": 0.986430612250296,
+          "log10_p_value": -0.005933458588835286
+        },
+        {
+          "index": 10,
+          "start_token": 30000,
+          "end_token": 33000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1557,
+          "green_fraction": 0.5191730576858953,
+          "z_score": 2.099953158467093,
+          "p_value": 0.0178664809232086,
+          "log10_p_value": -1.7479609800144784
+        },
+        {
+          "index": 11,
+          "start_token": 33000,
+          "end_token": 36000,
+          "num_tokens_scored": 2999,
+          "green_tokens": 1497,
+          "green_fraction": 0.4991663887962654,
+          "z_score": -0.09130231123769969,
+          "p_value": 0.5363738092203686,
+          "log10_p_value": -0.27053243661605963
+        }
+      ]
+    },
+    "10000": {
+      "group_token_count": 10000,
+      "scored_tokens_per_group": 9999,
+      "num_groups": 3,
+      "total_answer_tokens": 38368,
+      "discarded_tail_tokens": 8368,
+      "median_p_value": 0.8621554321785074,
+      "median_log10_p_value": -0.06441443109847754,
+      "status": "ok",
+      "groups": [
+        {
+          "index": 0,
+          "start_token": 0,
+          "end_token": 10000,
+          "num_tokens_scored": 9999,
+          "green_tokens": 5029,
+          "green_fraction": 0.502950295029503,
+          "z_score": 0.5900295022126844,
+          "p_value": 0.27758543530843005,
+          "log10_p_value": -0.5566033247125719
+        },
+        {
+          "index": 1,
+          "start_token": 10000,
+          "end_token": 20000,
+          "num_tokens_scored": 9999,
+          "green_tokens": 4866,
+          "green_fraction": 0.48664866486648667,
+          "z_score": -2.6701335100133345,
+          "p_value": 0.9962089453891084,
+          "log10_p_value": -0.001649562868957674
+        },
+        {
+          "index": 2,
+          "start_token": 20000,
+          "end_token": 30000,
+          "num_tokens_scored": 9999,
+          "green_tokens": 4945,
+          "green_fraction": 0.49454945494549457,
+          "z_score": -1.0900545040878407,
+          "p_value": 0.8621554321785074,
+          "log10_p_value": -0.06441443109847754
+        }
+      ]
+    },
+    "20000": {
+      "group_token_count": 20000,
+      "scored_tokens_per_group": 19999,
+      "num_groups": 1,
+      "total_answer_tokens": 38368,
+      "discarded_tail_tokens": 18368,
+      "median_p_value": 0.9302814044320769,
+      "median_log10_p_value": -0.031385660149377076,
+      "status": "ok",
+      "groups": [
+        {
+          "index": 0,
+          "start_token": 0,
+          "end_token": 20000,
+          "num_tokens_scored": 19999,
+          "green_tokens": 9895,
+          "green_fraction": 0.49477473873693684,
+          "z_score": -1.4778901203947463,
+          "p_value": 0.9302814044320769,
+          "log10_p_value": -0.031385660149377076
+        }
+      ]
+    },
+    "30000": {
+      "group_token_count": 30000,
+      "scored_tokens_per_group": 29999,
+      "num_groups": 1,
+      "total_answer_tokens": 38368,
+      "discarded_tail_tokens": 8368,
+      "median_p_value": 0.9672461893666916,
+      "median_log10_p_value": -0.014462972581417207,
+      "status": "ok",
+      "groups": [
+        {
+          "index": 0,
+          "start_token": 0,
+          "end_token": 30000,
+          "num_tokens_scored": 29999,
+          "green_tokens": 14840,
+          "green_fraction": 0.4946831561052035,
+          "z_score": -1.841778055271634,
+          "p_value": 0.9672461893666916,
+          "log10_p_value": -0.014462972581417207
+        }
+      ]
+    }
+  }
+}
