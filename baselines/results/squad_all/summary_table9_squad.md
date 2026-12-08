@@ -32,4 +32,5 @@
 | `tp_warmup_rules_g05_d3_s25_tp_tp_keeplast_gad_global_step_1813_actor_huggingface` | 11.68 | 30.68 | 0.0 | 2026-11-05T22:20:33+08:00 |
 | `tp_warmup_rules_g05_d3_s25_tp_tp_keeplast_warmup_global_step_1813_actor_huggingface` | 1.90 | 22.62 | 0.0 | 2026-11-05T22:31:14+08:00 |
 | `wd_r3_dual_conf_reg` | 1.88 | 27.56 | 0.0 | 2026-12-06T22:31:38+08:00 |
+| `wn_delta3_gad_s2.5` | 0.06 | 24.00 | 2.5 | 2026-12-08T11:02:22+08:00 |
 | `wn_delta3_warmup_s2.5` | 3.77 | 27.68 | 2.5 | 2026-12-07T22:19:26+08:00 |
