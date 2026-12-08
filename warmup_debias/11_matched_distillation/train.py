@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""11_matched_distillation: Direction-Free Prefix-Matched Pairwise Warmup SFT.
+
+Replaces token-wise cross-entropy on content tokens with cross-response prefix-matched
+pairwise ranking (`matched_loss`) plus chain-rule binary stopping calibration (`stop_loss`),
+using the exact same fp32 master-weight SFT stack as `01_vanilla_sft_ctrl` and
+`10_auto_dual_space` (`lr=1e-6`, `batch_size=8`, `micro_batch_size=2`, `1 epoch`,
+`grad_clip=0.2`, constant LR after 3% warmup, zero auxiliary models).
+"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import nullcontext
+import importlib.util
+from pathlib import Path
+import random
+import sys
+import time
+from typing import Any
+
+import torch
+from torch.utils.data import DataLoader
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from warmup_debias.common.data import WarmupSFTDataset, make_collate_fn
+from warmup_debias.common.train_utils import (
+    add_common_train_args,
+    build_cosine_lr,
+    format_eta,
+    load_model_and_tokenizer,
+    resolve_base_model,
+    save_hf_checkpoint,
+    set_seed,
+)
+
+
+def _load_loss_module() -> Any:
+    loss_path = Path(__file__).resolve().parent / "loss.py"
+    spec = importlib.util.spec_from_file_location("matched_distill_loss", loss_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def main() -> None:
+    loss_mod = _load_loss_module()
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_common_train_args(parser)
+    parser.add_argument(
+        "--stop-weight",
+        type=float,
+        default=1.0,
+        help="Weight on binary EOS stopping hazard loss (1.0 = exact probability chain-rule factorization)",
+    )
+    parser.add_argument(
+        "--num-partners",
+        type=int,
+        default=1,
+        help="Number of random cross-response partners drawn per eligible position (>=1)",
+    )
+    parser.add_argument(
+        "--exclude-first-token",
+        action="store_true",
+        help="Exclude the first response token instead of matching on the final prompt token",
+    )
+    parser.add_argument(
+        "--random-control",
+        action="store_true",
+        help="Control ablation: permute partner endpoints within response pairs to break prefix matching",
+    )
+    args = parser.parse_args()
+
+    if args.batch_size < 2:
+        parser.error("--batch-size must be >= 2 for cross-response prefix matching.")
+    if args.micro_batch_size < 1:
+        parser.error("--micro-batch-size must be >= 1.")
+
+    set_seed(args.seed)
+    pair_rng = random.Random(int(args.seed) + 10_007)
+    dl_gen = torch.Generator()
+    dl_gen.manual_seed(int(args.seed))
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model_path = resolve_base_model(args.model_path)
+
+    model, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, device)
+    if tokenizer.eos_token_id is None:
+        raise ValueError(f"Tokenizer from {model_path} has no eos_token_id")
+    eos_id = int(tokenizer.eos_token_id)
+
+    ds = WarmupSFTDataset(
+        args.train_file,
+        tokenizer,
+        max_prompt_len=args.max_prompt_len,
+        max_response_len=args.max_response_len,
+        max_samples=args.max_samples,
+    )
+    if len(ds) < args.batch_size:
+        raise ValueError(f"Dataset size ({len(ds)}) is smaller than --batch-size ({args.batch_size})")
+
+    loader = DataLoader(
+        ds,
+        batch_size=args.batch_size,
+        shuffle=True,
+        drop_last=True,
+        collate_fn=make_collate_fn(int(tokenizer.pad_token_id)),
+        num_workers=2 if device == "cuda" else 0,
+        pin_memory=(device == "cuda"),
+        generator=dl_gen,
+    )
+
+    total_steps = len(loader) * args.epochs
+    if args.max_steps is not None:
+        total_steps = min(total_steps, args.max_steps)
+    warmup_steps = int(total_steps * args.warmup_ratio)
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    include_first = not args.exclude_first_token
+
+    print(
+        f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
+        f"micro_bsz={args.micro_batch_size}, total_steps={total_steps}, lr={args.lr}, "
+        f"stop_weight={args.stop_weight}, num_partners={args.num_partners}, "
+        f"include_first_token={include_first}, random_control={args.random_control}, eos_id={eos_id}",
+        flush=True,
+    )
+
+    def forward_fn(mb_ids: torch.Tensor, mb_mask: torch.Tensor) -> torch.Tensor:
+        amp_ctx = torch.amp.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else nullcontext()
+        with amp_ctx:
+            return model(input_ids=mb_ids, attention_mask=mb_mask).logits
+
+    model.train()
+    optimizer.zero_grad(set_to_none=True)
+    global_step = 0
+    t0 = time.time()
+
+    cum_positions = 0
+    cum_sampled = 0
+    cum_total_pairs = 0
+    cum_informative = 0
+    win_loss = 0.0
+    win_mloss = 0.0
+    win_sloss = 0.0
+    win_count = 0
+
+    for epoch in range(args.epochs):
+        for batch in loader:
+            c_ids = batch["cond_input_ids"]
+            c_mask = batch["cond_attention_mask"]
+            c_lbl = batch["cond_labels"]
+
+            total_loss, loss_matched, loss_stop, stats = loss_mod.forward_chunked_matched_and_stop_loss(
+                forward_fn,
+                c_ids,
+                c_mask,
+                c_lbl,
+                eos_id,
+                micro_batch_size=args.micro_batch_size,
+                stop_weight=args.stop_weight,
+                num_partners=args.num_partners,
+                include_first_token=include_first,
+                random_control=args.random_control,
+                rng=pair_rng,
+                device=device,
+            )
+
+            total_loss.backward()
+
+            lr_now = build_cosine_lr(
+                global_step,
+                total_steps,
+                warmup_steps,
+                args.lr,
+                schedule=args.lr_schedule,
+            )
+            for pg in optimizer.param_groups:
+                pg["lr"] = lr_now
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip).item())
+            optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+            global_step += 1
+
+            cum_positions += stats["positions"]
+            cum_sampled += stats["sampled"]
+            cum_total_pairs += stats["total_pairs"]
+            cum_informative += stats["informative"]
+            win_loss += float(total_loss.item())
+            win_mloss += float(loss_matched.item())
+            win_sloss += float(loss_stop.item())
+            win_count += 1
+
+            if global_step % args.log_every == 0 or global_step == 1 or global_step == total_steps:
+                match_pct = (stats["sampled"] / max(1, stats["positions"])) * 100.0
+                inf_pct = (stats["informative"] / max(1, stats["total_pairs"])) * 100.0
+                print(
+                    f"  step {global_step}/{total_steps} | "
+                    f"loss={win_loss / win_count:.4f} "
+                    f"(match={win_mloss / win_count:.4f}, stop={win_sloss / win_count:.4f}) | "
+                    f"matched={match_pct:.1f}% (inf={inf_pct:.1f}%) | "
+                    f"gnorm={grad_norm:.3f} | lr={lr_now:.2e} | eta={format_eta(t0, global_step, total_steps)}",
+                    flush=True,
+                )
+                win_loss = 0.0
+                win_mloss = 0.0
+                win_sloss = 0.0
+                win_count = 0
+
+            if global_step >= total_steps:
+                break
+        if global_step >= total_steps:
+            break
+
+    elapsed = time.time() - t0
+    overall_match_rate = cum_sampled / max(1, cum_positions)
+    overall_inf_among_pairs = cum_informative / max(1, cum_total_pairs)
+    save_hf_checkpoint(
+        model,
+        tokenizer,
+        args.output_dir,
+        {
+            "method": "11_matched_distillation",
+            "model_path": model_path,
+            "train_file": args.train_file,
+            "steps": global_step,
+            "elapsed_sec": round(elapsed, 2),
+            "eos_id": eos_id,
+            "include_first_token": include_first,
+            "overall_positions": cum_positions,
+            "overall_sampled_locations": cum_sampled,
+            "overall_match_rate": round(overall_match_rate, 6),
+            "overall_total_pairs": cum_total_pairs,
+            "overall_informative_pairs": cum_informative,
+            "overall_informative_pair_ratio": round(overall_inf_among_pairs, 6),
+            "args": vars(args),
+        },
+    )
+
+
+if __name__ == "__main__":
+    main()
