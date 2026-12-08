@@ -371,7 +371,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tokenizer-path", type=str, default=None, help="覆盖顶部 TOKENIZER_PATH")
     parser.add_argument("--wn-rules", type=str, default=None, help="覆盖顶部 WN_RULES_PATH")
     parser.add_argument("--wn-strength", type=float, default=None, help="覆盖顶部 WN_STRENGTH")
+    parser.add_argument("--num-shards", type=int, default=1, help="并行分片总数 (>1 时仅生成当前分片并写入 shard 缓存)")
+    parser.add_argument("--shard-idx", type=int, default=0, help="当前分片编号 [0, num-shards)")
     args = parser.parse_args(argv)
+    if args.num_shards < 1 or not (0 <= args.shard_idx < args.num_shards):
+        parser.error("--num-shards 必须 >= 1 且 0 <= --shard-idx < --num-shards。")
     if args.limit is not None and (type(args.limit) is not int or args.limit < 1):
         parser.error("LIMIT / --limit 必须为正整数或 None。")
     if type(args.num_fewshot) is not int or args.num_fewshot < 0:
@@ -453,8 +457,46 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             cache_dir = RESULTS_DIR / f"{model_tag}.{protocol_hash[:16]}"
             started = time.monotonic()
+            if args.num_shards > 1:
+                shard_file = cache_dir / f"generations.shard{args.shard_idx}_of_{args.num_shards}.jsonl"
+                shard_rows = [(index, row) for index, row in enumerate(rows) if index % args.num_shards == args.shard_idx]
+                with cache_lock(cache_dir / f".shard_{args.shard_idx}_of_{args.num_shards}"):
+                    cached = load_cached(cache_dir / "generations.jsonl", all_rows, protocol_hash)
+                    cached.update(load_cached(shard_file, all_rows, protocol_hash))
+                    reused = sum(row["id"] in cached for _, row in shard_rows)
+                    print(f"[Shard {args.shard_idx}/{args.num_shards}] Reusing {reused}/{len(shard_rows)} answers -> {shard_file.name}", flush=True)
+                    with shard_file.open("a", encoding="utf-8") as stream:
+                        for done_idx, (index, row) in enumerate(shard_rows):
+                            identity = row["id"]
+                            if identity not in cached:
+                                answer = generator.generate(make_prompt(row, examples), temperature=TEMPERATURE, seed=SEED + index)
+                                if not isinstance(answer.get("text"), str):
+                                    raise ValueError(f"生成器未返回文本: {identity}")
+                                record = {"id": identity, "protocol_hash": protocol_hash,
+                                          "raw_prediction": answer["text"], "generation": answer}
+                                stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+                                stream.flush()
+                                cached[identity] = record
+                            if done_idx == 0 or (done_idx + 1) % 50 == 0 or done_idx + 1 == len(shard_rows):
+                                print(f"[SQuAD shard {args.shard_idx}/{args.num_shards}] {done_idx + 1}/{len(shard_rows)} available", flush=True)
+                print(f"[Shard {args.shard_idx}/{args.num_shards}] Finished in {time.monotonic() - started:.1f}s -> {shard_file}", flush=True)
+                return 0
             with cache_lock(cache_dir):
                 cached = load_cached(cache_dir / "generations.jsonl", all_rows, protocol_hash)
+                merged_from_shards = 0
+                shard_files = sorted(cache_dir.glob("generations.shard*.jsonl"))
+                if shard_files:
+                    with (cache_dir / "generations.jsonl").open("a", encoding="utf-8") as merge_stream:
+                        for sf in shard_files:
+                            shard_cached = load_cached(sf, all_rows, protocol_hash)
+                            for identity, record in shard_cached.items():
+                                if identity not in cached:
+                                    merge_stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+                                    cached[identity] = record
+                                    merged_from_shards += 1
+                        merge_stream.flush()
+                        os.fsync(merge_stream.fileno())
+                    print(f"[Merge] Merged {merged_from_shards} answers from {len(shard_files)} shard files", flush=True)
                 (cache_dir / "protocol.json").write_text(json.dumps(protocol, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 (cache_dir / "fewshot_examples.json").write_text(json.dumps(fewshot_protocol, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 reused = sum(row["id"] in cached for row in rows)

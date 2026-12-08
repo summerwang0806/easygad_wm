@@ -22,8 +22,12 @@ if [ -f "/app/wwx/miniconda3/etc/profile.d/conda.sh" ]; then
   conda activate wm
 fi
 
+if [ -z "${CUDA_VISIBLE_DEVICES:-}" ] && [ -n "${SQUAD_WORKERS:-}" ]; then
+  export CUDA_VISIBLE_DEVICES="${SQUAD_WORKERS%%,*}"
+fi
+
 if [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
-  echo "[ERROR] Please set CUDA_VISIBLE_DEVICES explicitly (e.g., CUDA_VISIBLE_DEVICES=3 bash $0 wn_delta3_warmup_s2.5)" >&2
+  echo "[ERROR] Please set CUDA_VISIBLE_DEVICES (or SQUAD_WORKERS) explicitly (e.g., CUDA_VISIBLE_DEVICES=0 bash $0 wn_delta3_gad_s2.5)" >&2
   exit 1
 fi
 
@@ -304,14 +308,53 @@ PY
 
   # --------------------------------------------------------------------------
   # Stage 3: SQuAD 1.1 (0-shot, 10,570 questions) with WN LogitsProcessor
+  # Optional multi-GPU / multi-process acceleration via SQUAD_WORKERS="0,0,0,0,1,1,2,2"
   # --------------------------------------------------------------------------
-  echo "--- [Stage 3] SQuAD 1.1 (WN strength=${STRENGTH}) -> ${m} ---"
-  python down/SQuAD/run_squad.py \
-    --model-path "${CKPT}" \
-    --tokenizer-path "${BASE_TOK}" \
-    --result-name "${m}" \
-    --wn-rules "${RULES}" \
-    --wn-strength "${STRENGTH}"
+  if [ -n "${SQUAD_WORKERS:-}" ]; then
+    IFS=',' read -r -a WORKER_GPUS <<< "${SQUAD_WORKERS}"
+    NUM_SHARDS="${#WORKER_GPUS[@]}"
+    echo "--- [Stage 3] SQuAD 1.1 (WN strength=${STRENGTH}, ${NUM_SHARDS}-way parallel on GPUs: ${SQUAD_WORKERS}) -> ${m} ---"
+    SHARD_PIDS=()
+    for ((i=0; i<NUM_SHARDS; i++)); do
+      WGPU="${WORKER_GPUS[$i]}"
+      echo "  [Launch] shard ${i}/${NUM_SHARDS} on GPU ${WGPU}"
+      CUDA_VISIBLE_DEVICES="${WGPU}" python down/SQuAD/run_squad.py \
+        --model-path "${CKPT}" \
+        --tokenizer-path "${BASE_TOK}" \
+        --result-name "${m}" \
+        --wn-rules "${RULES}" \
+        --wn-strength "${STRENGTH}" \
+        --num-shards "${NUM_SHARDS}" \
+        --shard-idx "${i}" &
+      SHARD_PIDS+=("$!")
+      sleep 2
+    done
+    FAILED=0
+    for ((i=0; i<NUM_SHARDS; i++)); do
+      if ! wait "${SHARD_PIDS[$i]}"; then
+        echo "[ERROR] SQuAD shard ${i}/${NUM_SHARDS} failed!" >&2
+        FAILED=1
+      fi
+    done
+    if [ "${FAILED}" -ne 0 ]; then
+      exit 1
+    fi
+    echo "--- [Stage 3 merge] Merging ${NUM_SHARDS} shards and scoring official SQuAD 1.1 -> ${m} ---"
+    CUDA_VISIBLE_DEVICES="${WORKER_GPUS[0]}" python down/SQuAD/run_squad.py \
+      --model-path "${CKPT}" \
+      --tokenizer-path "${BASE_TOK}" \
+      --result-name "${m}" \
+      --wn-rules "${RULES}" \
+      --wn-strength "${STRENGTH}"
+  else
+    echo "--- [Stage 3] SQuAD 1.1 (WN strength=${STRENGTH}) -> ${m} ---"
+    python down/SQuAD/run_squad.py \
+      --model-path "${CKPT}" \
+      --tokenizer-path "${BASE_TOK}" \
+      --result-name "${m}" \
+      --wn-rules "${RULES}" \
+      --wn-strength "${STRENGTH}"
+  fi
 
 done
 
