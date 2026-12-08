@@ -127,10 +127,17 @@ def validate_data(questions: list[dict], prompts: dict, references: dict, *, req
 
 def prepare_data() -> None:
     payloads = {}
+    mirror_root = f"https://cdn.jsdelivr.net/gh/lm-sys/FastChat@{FASTCHAT_COMMIT}/fastchat/llm_judge/data"
     for name, url in SOURCE_FILES.items():
         print(f"[Download] {name}", flush=True)
-        with urlopen(url, timeout=120) as response:
-            payloads[name] = response.read()
+        try:
+            with urlopen(url, timeout=30) as response:
+                payloads[name] = response.read()
+        except Exception as primary_err:
+            mirror_url = url.replace(SOURCE_ROOT, mirror_root, 1)
+            print(f"[Download] primary failed ({primary_err}); retrying via jsDelivr mirror for commit {FASTCHAT_COMMIT[:10]}", flush=True)
+            with urlopen(mirror_url, timeout=60) as response:
+                payloads[name] = response.read()
     parsed = {name: jsonl_text(data.decode("utf-8"), name) for name, data in payloads.items()}
     validate_data(parsed["question.jsonl"], index_unique(parsed["judge_prompts.jsonl"], "name"), index_unique(parsed["reference_gpt4.jsonl"], "question_id"))
     DATA_DIR.mkdir(parents=True, exist_ok=True)
