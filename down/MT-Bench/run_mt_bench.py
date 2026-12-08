@@ -416,7 +416,24 @@ def main(argv=None) -> int:
     ):
         modes.add_argument(f"--{flag}", action="store_true", help=help_text)
     parser.add_argument("--limit", type=int, default=LIMIT, help="只测前 N 道完整两轮题目")
+    parser.add_argument("--model-path", type=str, default=None, help="覆盖顶部 MODEL_PATH")
+    parser.add_argument("--tokenizer-path", type=str, default=None, help="覆盖顶部 TOKENIZER_PATH")
+    parser.add_argument("--result-name", type=str, default=None, help="自定义结果目录前缀（易读模型名）")
+    parser.add_argument("--wn-rules", type=str, default=None, help="覆盖顶部 WN_RULES_PATH")
+    parser.add_argument("--wn-strength", type=float, default=None, help="覆盖顶部 WN_STRENGTH")
+    parser.add_argument("--judge-model-path", type=str, default=None, help="覆盖顶部 JUDGE_MODEL_PATH")
     args = parser.parse_args(argv)
+    global MODEL_PATH, TOKENIZER_PATH, WN_RULES_PATH, WN_STRENGTH, JUDGE_MODEL_PATH
+    if args.model_path is not None:
+        MODEL_PATH = args.model_path
+    if args.tokenizer_path is not None:
+        TOKENIZER_PATH = args.tokenizer_path
+    if args.wn_rules is not None:
+        WN_RULES_PATH = args.wn_rules
+    if args.wn_strength is not None:
+        WN_STRENGTH = float(args.wn_strength)
+    if args.judge_model_path is not None:
+        JUDGE_MODEL_PATH = args.judge_model_path
     if args.limit is not None and args.limit < 1:
         parser.error("--limit 必须为正整数；全量将顶部 LIMIT 设为 None。")
     if args.prepare_data:
@@ -434,7 +451,8 @@ def main(argv=None) -> int:
         print("[OK] 题目、参考、tokenizer、设备检查通过；尚未加载权重。")
         return 0
     generation_config = generation_identity(manifest)
-    model_tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(MODEL_PATH))[-48:]
+    raw_tag = args.result_name.strip() if args.result_name else str(MODEL_PATH)
+    model_tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_tag)[-48:]
     directory = RESULTS_DIR / f"{model_tag}-{digest(generation_config)[:16]}"
     with cache_lock(directory):
         (directory / "generation_configuration.json").write_text(json.dumps(generation_config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
