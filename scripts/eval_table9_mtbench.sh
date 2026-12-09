@@ -49,6 +49,9 @@ done
 
 if [ "${#MODELS[@]}" -eq 0 ]; then
   MODELS=(
+    wd_r3_dual_conf_reg
+    wd_r3_abl_pure_conf_reg
+    wd_11_matched_b8_k1_s42
     base_qwen25_05b
     clean_warmup_control
     clean_gad_control
@@ -66,7 +69,6 @@ if [ "${#MODELS[@]}" -eq 0 ]; then
     up_dipper_delta3_gad
     tp_delta3_gad
     wn_delta3_gad_s2.5
-    wd_r3_dual_conf_reg
   )
 fi
 

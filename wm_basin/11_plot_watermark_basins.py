@@ -206,6 +206,11 @@ DEFAULT_MODELS: dict[str, dict[str, str]] = {
         "group": "warmup_debias",
         "label": "Dual AdaptivePoE+Curv",
     },
+    "wd_11_matched_b8_k1_s42": {
+        "path": str(ROOT / "checkpoints/warmup_debias_matched/wd_11_matched_b8_k1_s42/hf_model"),
+        "group": "warmup_debias",
+        "label": "Matched Distillation (Ours-2)",
+    },
     # Newly added SFT-stage watermark removal baselines (delta=3)
     "bl_b4_a1.0_delta3_sft": {
         "path": str(ROOT / "checkpoints/baselines/bl_b4_a1.0_delta3_sft/hf_model"),
