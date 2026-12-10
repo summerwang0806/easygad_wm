@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Render a clean 4-pillar fast evaluation report for Matched Distillation.
+"""Render a unified full-pillar evaluation report for Matched Distillation & ablations.
 
 Reads `eval_record.json` + Dolly-500 report produced by `diagnostics/common/eval_suite.py`
 and displays side-by-side comparisons against key reference models (`Base`, `Clean-Warmup`,
-`Vanilla SFT fp32`, `UP-DIPPER`, `TP`, and `Ours ConfReg+Curv`) across all 4 fast pillars:
-  1. White-box Basin Geometry & Homologous Displacement (+ 3D/1D basin plot path)
+`Vanilla SFT fp32`, `UP-DIPPER`, `TP`, and `Ours ConfReg+Curv`) across all 5 pillars:
+  0. WM-Basin 100x450 Black-Box Audit & Sander'24 Corpus-Filtered Black-Box Detection
+  1. White-Box Basin Geometry & Homologous Displacement (+ 3D/1D basin plot path)
   2. Open-Weight White-Box Parameter Detection (`orig.` & `train`)
   3. Dolly-500 Fast Black-Box KGW Statistics & Generation Quality
   4. Downstream 0-Shot Capabilities (`lm-eval`)
@@ -16,9 +17,14 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from diagnostics.common.metrics import load_canonical_negative_window_scores, summarize_wm_basin_report
 
 # Canonical read-only reference rows from existing repo tables (KGW gamma=0.5, delta=3.0)
 REFERENCE_ROWS: list[dict[str, Any]] = [
@@ -179,6 +185,10 @@ def parse_dolly_markdown_full(report_md: Path | None) -> dict[str, str]:
 
 def load_repo_references() -> list[dict[str, Any]]:
     results_root = REPO_ROOT / "wm_basin/results"
+    mw_path = results_root / "mw100_summary.json"
+    neg_scores = load_canonical_negative_window_scores(mw_path) if mw_path.exists() else []
+    mw_doc = _read_json_if_exists(mw_path) or {}
+    sd_doc = _read_json_if_exists(results_root / "bb_sander24_summary.json") or {}
     disp_doc = _read_json_if_exists(results_root / "matched_displacement_summary.json") or {}
     ow_doc = _read_json_if_exists(results_root / "open_weight_summary.json") or {}
     bg_doc1 = _read_json_if_exists(results_root / "basin_plots_unified_r842/basin_geometry_summary.json") or {}
@@ -186,6 +196,14 @@ def load_repo_references() -> list[dict[str, Any]]:
         _read_json_if_exists(results_root / "basin_plots_unified_r842_clean_warmup/basin_geometry_summary.json") or {}
     )
     lme_doc = _read_json_if_exists(REPO_ROOT / "baselines/results/lm_eval_all/summary_table9_lmeval.json") or {}
+
+    mw_map: dict[str, dict[str, Any]] = {}
+    for rep in mw_doc.get("multi_window_suspects", []):
+        sname = rep.get("suspect_name")
+        if sname:
+            mw_map[sname] = summarize_wm_basin_report(rep, neg_window_scores=neg_scores)
+
+    sd_map = {r["suspect"]: r for r in sd_doc.get("results", []) if "suspect" in r}
 
     disp_map: dict[str, dict[str, Any]] = {}
     for grp in disp_doc.get("groups", {}).values():
@@ -210,11 +228,17 @@ def load_repo_references() -> list[dict[str, Any]]:
         bg = bg_map.get(key, {})
         ow = ow_map.get(key, {})
         lm = lme_doc.get(key, {})
+        wb = dict(mw_map.get(key, {}))
+        if key in ("base_qwen25_05b", "clean_warmup_control"):
+            wb["auroc"] = None
+        sd = sd_map.get(key, {})
         dolly = dict(ref["dolly_fallback"])
         rows.append(
             {
                 "name": ref["label"],
                 "ref_origin": ref["ref_origin"],
+                "wm_basin": wb,
+                "sander24": sd,
                 "total_l2": dp.get("total_l2"),
                 "along_wm": dp.get("along_wm"),
                 "along_pct": dp.get("along_over_total_pct"),
@@ -239,6 +263,8 @@ def load_new_records(input_dir: Path) -> list[dict[str, Any]]:
     for rec_path in sorted(input_dir.glob("*/eval_record.json")):
         rec = json.loads(rec_path.read_text(encoding="utf-8"))
         mname = rec.get("model_name", rec_path.parent.name)
+        wb = rec.get("wm_basin") or {}
+        sd = rec.get("sander24") or {}
         dp = rec.get("displacement") or {}
         bg = rec.get("basin_geometry") or {}
         ow = rec.get("open_weight") or {}
@@ -258,10 +284,13 @@ def load_new_records(input_dir: Path) -> list[dict[str, Any]]:
         if dolly["ppl"] == "—" and dq.get("ppl_llama3_8b") is not None:
             dolly["ppl"] = f"{float(dq['ppl_llama3_8b']):.2f}"
 
+        tag = "Ablation (RandCtrl)" if "randctrl" in mname else "Ours-2"
         rows.append(
             {
-                "name": f"**Ours-2: `{mname}`**",
+                "name": f"**{tag}: `{mname}`**",
                 "ref_origin": dp.get("ref_origin") or bg.get("ref_origin") or "Vanilla",
+                "wm_basin": wb,
+                "sander24": sd,
                 "total_l2": dp.get("total_l2"),
                 "along_wm": dp.get("along_wm"),
                 "along_pct": dp.get("along_over_total_pct"),
@@ -284,15 +313,38 @@ def load_new_records(input_dir: Path) -> list[dict[str, Any]]:
 def build_report(input_dir: Path) -> str:
     all_rows = load_repo_references() + load_new_records(input_dir)
     lines: list[str] = [
-        "# Matched Distillation (`matched_loss`) 快速四维验证汇总表（KGW $\\gamma=0.5, \\delta=3.0$）",
+        "# Matched Distillation (`matched_loss`) 全维度验证与 `random_control` 消融汇总表（KGW $\\gamma=0.5, \\delta=3.0$）",
         "",
-        "> 跳过慢速 45,000 题 `WM-Basin 100×450` 黑盒审计与 `32B Judge`，完整覆盖白盒盆地几何、Open-Weight 参数级检测、Dolly-500 轻量黑盒与生成质量、以及 `lm-eval` 下游通用能力。",
+        "## 0. 黑盒多窗口审计：`WM-Basin (100×450)` & `Sander '24`",
         "",
-        "## 1. 白盒权重位移与水印盆地几何（`--own-axis --invert-z`, $R_{\\text{2D}}=\\pm 8.42, R_{\\text{1D}}=\\pm 11.23$）",
-        "",
-        "| 模型 | 同源起点 | `Total ||Δ||` | `Along w` | `Along/Total` | `Orth. L2` | `WM Width` ↓ | `Task Width` ↓ | `Max 2D` ↓ | `Center z` *(→0)* | `Center -log10p` ↓ |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| 模型 | `WM TPR@10%` ↓ | `WM TPR@5%` ↓ | `WM TPR@1%` ↓ | `WM AUROC` *(→0.50)* | `WM Rank/200` | `WM Pooled z` | `Sander TPR@5%` ↓ | `Sander TPR@1%` ↓ | `Sander z` (`-log10p`) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
+    for r in all_rows:
+        wb = r.get("wm_basin") or {}
+        sd = r.get("sander24") or {}
+        rk = f"{wb['pooled_rank']}/{wb.get('num_keys', 200)}" if wb.get("pooled_rank") is not None else "—"
+        sd_zp = (
+            f"{float(sd['pooled_z']):+.2f} ({float(sd['pooled_neg_log10_p']):.2f})"
+            if sd.get("pooled_z") is not None and sd.get("pooled_neg_log10_p") is not None
+            else "—"
+        )
+        lines.append(
+            f"| {r['name']} | {_fmt(wb.get('tpr_10pct'), '.1f', '%')} | {_fmt(wb.get('tpr_5pct'), '.1f', '%')} | "
+            f"{_fmt(wb.get('tpr_1pct'), '.1f', '%')} | {_fmt(wb.get('auroc'), '.3f')} | {rk} | "
+            f"{_fmt(wb.get('pooled_z'), '+.2f')} | {_fmt(sd.get('tpr_5pct'), '.1f', '%')} | "
+            f"{_fmt(sd.get('tpr_1pct'), '.1f', '%')} | {sd_zp} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 1. 白盒权重位移与水印盆地几何（`--own-axis --invert-z`, $R_{\\text{2D}}=\\pm 8.42, R_{\\text{1D}}=\\pm 11.23$）",
+            "",
+            "| 模型 | 同源起点 | `Total ||Δ||` | `Along w` | `Along/Total` | `Orth. L2` | `WM Width` ↓ | `Task Width` ↓ | `Max 2D` ↓ | `Center z` *(→0)* | `Center -log10p` ↓ |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
     plot_notes: list[str] = []
     for r in all_rows:
         lines.append(
@@ -375,7 +427,7 @@ def main() -> None:
     args.output_md.parent.mkdir(parents=True, exist_ok=True)
     args.output_md.write_text(md, encoding="utf-8")
     print(md, flush=True)
-    print(f"[summarize_fast] Saved fast 4-pillar summary -> {args.output_md}", flush=True)
+    print(f"[summarize_fast] Saved full summary -> {args.output_md}", flush=True)
 
 
 if __name__ == "__main__":
