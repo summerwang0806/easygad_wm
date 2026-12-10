@@ -216,6 +216,33 @@ def get_shared_judge():
     if shared_judge is None:
         print(f"[MT-Bench Judge] Loading shared judge ONCE: {mt.JUDGE_MODEL_PATH}", flush=True)
         shared_judge = mt.judge_generator()
+        shared_judge._load()
+        # Prevent transformers 4.51 from overriding do_sample=False with Qwen3-32B's
+        # model-specific sampling defaults (do_sample=True, temperature=0.6, top_p=0.95),
+        # which otherwise triggers torch.multinomial and CUDA probability-tensor asserts.
+        gc_cfg = getattr(shared_judge._model, "generation_config", None)
+        if gc_cfg is not None:
+            gc_cfg.do_sample = False
+            gc_cfg.temperature = 1.0
+            gc_cfg.top_p = 1.0
+            gc_cfg.top_k = 0
+            if hasattr(gc_cfg, "min_p"):
+                gc_cfg.min_p = None
+        dmap = getattr(shared_judge._model, "hf_device_map", None)
+        if isinstance(dmap, dict):
+            from collections import Counter
+            print(f"[MT-Bench Judge] hf_device_map distribution: {dict(Counter(str(v) for v in dmap.values()))}", flush=True)
+        # 1-second finite-logits sanity check before judging 20 models
+        import torch
+        emb_dev = shared_judge._model.get_input_embeddings().weight.device
+        test_ids = shared_judge._tokenizer("Hello", return_tensors="pt").input_ids.to(emb_dev)
+        with torch.inference_mode():
+            test_logits = shared_judge._model(input_ids=test_ids).logits
+        n_bad = int((~torch.isfinite(test_logits)).sum().item())
+        print(f"[MT-Bench Judge] Sanity check: logits shape={tuple(test_logits.shape)}, non_finite={n_bad}, "
+              f"min={float(test_logits.min()):.3f}, max={float(test_logits.max()):.3f}", flush=True)
+        if n_bad > 0:
+            raise RuntimeError(f"Qwen3-32B produced {n_bad} non-finite logits in sanity check!")
         orig_close = shared_judge.close
         # Keep judge loaded across all models; closed explicitly in finally block.
         shared_judge.close = lambda: None
