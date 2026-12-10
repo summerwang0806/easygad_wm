@@ -1,7 +1,7 @@
 {
   "model_name": "wd_11_matched_b8_k1_s42",
   "model_path": "checkpoints/warmup_debias_matched/wd_11_matched_b8_k1_s42/hf_model",
-  "label": "wd_11_matched_b8_k1_s42",
+  "label": "Matched Distillation (Ours-2)",
   "group": "wd_11_matched_b8_k1",
   "seed": 42,
   "protocol": {
@@ -20,7 +20,7 @@
     "lmeval_batch_size": "16",
     "lmeval_seed": 42
   },
-  "updated_at_utc": "2026-12-08T09:14:35.131873+00:00",
+  "updated_at_utc": "2026-12-10T08:47:07.257492+00:00",
   "open_weight": {
     "orig": {
       "num_windows": 63,
@@ -117,12 +117,43 @@
     "gsm8k_note": null
   },
   "worst_case": {
-    "worst_unseen_neg_log10_p": 0.6922,
-    "worst_unseen_detector": "OW-orig",
+    "worst_unseen_neg_log10_p": 0.8386,
+    "worst_unseen_detector": "WM-Basin(p_rank)",
     "worst_all_neg_log10_p": 1.2084,
     "worst_all_detector": "OW-train",
     "worst_all_incl_wmz_neg_log10_p": 1.2084,
     "worst_all_incl_wmz_detector": "OW-train"
   },
-  "elapsed_sec": 1253.11
+  "elapsed_sec": 4565.07,
+  "wm_basin": {
+    "tpr_10pct": 20.0,
+    "tpr_5pct": 5.0,
+    "tpr_1pct": 0.0,
+    "auroc": 0.9938,
+    "pooled_rank": 29,
+    "num_keys": 200,
+    "pooled_p_rank": 0.145,
+    "pooled_z": 1.1076982591768196,
+    "pooled_cosine": 0.18124870918106278,
+    "neg_log10_p_rank": 0.8386319977650252,
+    "neg_log10_p_z": 0.8729079204178138,
+    "num_windows": 100,
+    "total_scored_tokens": 8555592,
+    "mw_score_path": "wm_basin_work/suspects_mw100_diag/wd_11_matched_b8_k1_s42/mw_score.json"
+  },
+  "sander24": {
+    "suspect": "wd_11_matched_b8_k1_s42",
+    "num_windows": 100,
+    "tpr_10pct": 7.0,
+    "tpr_5pct": 3.0,
+    "tpr_1pct": 0.0,
+    "tpr_01pct": 0.0,
+    "mean_window_z": 0.0029,
+    "mean_window_tokens": 33568.5,
+    "pooled_green": 434238,
+    "pooled_total": 868488,
+    "pooled_z": -0.0129,
+    "pooled_neg_log10_p": 0.2966,
+    "responses_dir": "wm_basin_work/suspects_mw100_diag/wd_11_matched_b8_k1_s42"
+  }
 }
