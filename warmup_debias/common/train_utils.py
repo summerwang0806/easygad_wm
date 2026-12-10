@@ -84,7 +84,17 @@ def load_model_and_tokenizer(
     return model, tokenizer
 
 
-def compute_causal_ce_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+def count_valid_causal_tokens(labels: torch.Tensor) -> int:
+    """Count non-(-100) next-token prediction targets in shifted causal labels."""
+    return int((labels[:, 1:] != -100).sum().item())
+
+
+def compute_causal_ce_loss(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    reduction: str = "mean",
+    label_smoothing: float = 0.0,
+) -> torch.Tensor:
     """Standard shifted next-token cross-entropy over non-(-100) positions."""
     shift_logits = logits[:, :-1, :].float().contiguous()
     shift_labels = labels[:, 1:].contiguous()
@@ -92,7 +102,8 @@ def compute_causal_ce_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.
         shift_logits.view(-1, shift_logits.size(-1)),
         shift_labels.view(-1),
         ignore_index=-100,
-        reduction="mean",
+        reduction=reduction,
+        label_smoothing=float(label_smoothing),
     )
     return loss
 
