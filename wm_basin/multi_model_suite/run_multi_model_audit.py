@@ -377,6 +377,12 @@ def parse_args() -> argparse.Namespace:
         default="all",
         help="40g (11 bases <=1.7B), 80g (6 bases 2.6B-3.2B), or all (17 bases).",
     )
+    p.add_argument(
+        "--models",
+        nargs="+",
+        default=None,
+        help="Optional subset of base model_ids (e.g. Qwen3-0.6B Llama-3.2-1B-Instruct) for a fast pilot.",
+    )
     p.add_argument("--shard-id", type=int, default=0, help="0-indexed shard ID for multi-GPU splitting.")
     p.add_argument("--num-shards", type=int, default=1, help="Total number of parallel shards.")
 
@@ -446,6 +452,9 @@ def main() -> None:
         shard_id=args.shard_id,
         num_shards=args.num_shards,
     )
+    if args.models:
+        wanted = set(args.models)
+        slots = [s for s in slots if s.base.model_id in wanted]
     jobs: list[tuple[str, StudentSlot]] = [(m, s) for m in args.methods for s in slots]
 
     print("=" * 84, flush=True)

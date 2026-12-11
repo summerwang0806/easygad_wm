@@ -82,6 +82,11 @@ EXTRA_ARGS=()
 [ -n "${GPU_MEM_UTIL:-}" ] && EXTRA_ARGS+=(--gpu-memory-utilization "${GPU_MEM_UTIL}")
 [ -n "${MAX_SAMPLES:-}" ] && EXTRA_ARGS+=(--max-samples "${MAX_SAMPLES}")
 [ -n "${MAX_STEPS:-}" ] && EXTRA_ARGS+=(--max-steps "${MAX_STEPS}")
+if [ -n "${MODELS:-}" ]; then
+  # shellcheck disable=SC2206
+  MODELS_ARR=(${MODELS})
+  EXTRA_ARGS+=(--models "${MODELS_ARR[@]}")
+fi
 
 python wm_basin/multi_model_suite/run_multi_model_audit.py \
   --methods "${METHODS_ARR[@]}" \
