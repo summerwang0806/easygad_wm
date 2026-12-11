@@ -523,9 +523,18 @@ def main() -> None:
         slot_out_dir = args.out_dir / method / slot.slot_id
         record_path = slot_out_dir / "audit_record.json"
         if record_path.exists() and not args.overwrite:
-            skipped += 1
-            print(f"[{j_idx}/{len(jobs)}] [SKIP] {method}/{slot.slot_id} (already done)", flush=True)
-            continue
+            try:
+                existing_rec = json.loads(record_path.read_text(encoding="utf-8"))
+                if existing_rec.get("wm_basin") and existing_rec.get("sander24") and existing_rec.get("open_weight"):
+                    skipped += 1
+                    print(f"[{j_idx}/{len(jobs)}] [SKIP] {method}/{slot.slot_id} (all 3 detectors done)", flush=True)
+                    continue
+                print(
+                    f"[{j_idx}/{len(jobs)}] [BACKFILL] {method}/{slot.slot_id} missing open_weight; completing...",
+                    flush=True,
+                )
+            except Exception:
+                pass
 
         base_path = args.models_dir / slot.base.model_id
         if not (base_path / "config.json").exists():
@@ -563,8 +572,11 @@ def main() -> None:
                 reused_external = True
                 print(f"  [REUSE] Existing unified 0.5B s42 checkpoint -> {hf_dir}", flush=True)
 
-        # Step 1: Train student checkpoint in a clean subprocess
-        if not reused_external and (args.overwrite or not (hf_dir / "config.json").exists()):
+        # Step 1: Train student checkpoint in a clean subprocess (check actual weight shards, not just config.json!)
+        has_weights = (hf_dir / "config.json").exists() and bool(
+            list(hf_dir.glob("*.safetensors")) + list(hf_dir.glob("*.bin"))
+        )
+        if not reused_external and (args.overwrite or not has_weights):
             train_cmd = [
                 sys.executable,
                 str(REPO_ROOT / mcfg["trainer"]),
@@ -588,7 +600,7 @@ def main() -> None:
                 train_cmd.extend(["--max-samples", str(args.max_samples)])
             if args.max_steps is not None:
                 train_cmd.extend(["--max-steps", str(args.max_steps)])
-            print(f"  [1/3 TRAIN] {' '.join(train_cmd)}", flush=True)
+            print(f"  [1/4 TRAIN] {' '.join(train_cmd)}", flush=True)
             subprocess.run(train_cmd, cwd=str(REPO_ROOT), check=True)
 
         slot_out_dir.mkdir(parents=True, exist_ok=True)
@@ -597,49 +609,80 @@ def main() -> None:
             (slot_out_dir / "train_summary.json").write_text(ts_src.read_text(encoding="utf-8"), encoding="utf-8")
 
         # Step 2: Isolated subprocess for vLLM black-box sampling + probe grad + 200-key WM-Basin score
-        eff_gpu_util = (
-            float(args.gpu_memory_utilization)
-            if args.gpu_memory_utilization is not None
-            else float(slot.base.vllm_gpu_mem_util)
-        )
-        worker_cmd = [
-            sys.executable,
-            str(Path(__file__).resolve()),
-            "--worker-wm-basin",
-            "--worker-model-path", str(hf_dir),
-            "--worker-out-dir", str(slot_out_dir),
-            "--worker-test-pool", str(test_pool),
-            "--worker-slot-name", f"{method}__{slot.slot_id}",
-            "--worker-seed", str(slot.seed),
-            "--work-dir", str(args.work_dir),
-            "--num-samples-per-prompt", str(args.num_samples_per_prompt),
-            "--temperature", str(args.temperature),
-            "--top-p", str(args.top_p),
-            "--max-prompt-tokens", str(args.max_prompt_tokens),
-            "--max-new-tokens", str(args.max_new_tokens),
-            "--gpu-memory-utilization", str(eff_gpu_util),
-            "--grad-batch-size", str(args.grad_batch_size),
-        ]
-        if args.overwrite:
-            worker_cmd.append("--overwrite")
-        print(f"  [2/3 WM-BASIN] isolated worker (gpu_util={eff_gpu_util})", flush=True)
-        subprocess.run(worker_cmd, cwd=str(REPO_ROOT), check=True)
+        wm_score_path = slot_out_dir / "wm_basin_score.json"
+        if args.overwrite or not wm_score_path.exists():
+            eff_gpu_util = (
+                float(args.gpu_memory_utilization)
+                if args.gpu_memory_utilization is not None
+                else float(slot.base.vllm_gpu_mem_util)
+            )
+            worker_cmd = [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--worker-wm-basin",
+                "--worker-model-path", str(hf_dir),
+                "--worker-out-dir", str(slot_out_dir),
+                "--worker-test-pool", str(test_pool),
+                "--worker-slot-name", f"{method}__{slot.slot_id}",
+                "--worker-seed", str(slot.seed),
+                "--work-dir", str(args.work_dir),
+                "--num-samples-per-prompt", str(args.num_samples_per_prompt),
+                "--temperature", str(args.temperature),
+                "--top-p", str(args.top_p),
+                "--max-prompt-tokens", str(args.max_prompt_tokens),
+                "--max-new-tokens", str(args.max_new_tokens),
+                "--gpu-memory-utilization", str(eff_gpu_util),
+                "--grad-batch-size", str(args.grad_batch_size),
+            ]
+            if args.overwrite:
+                worker_cmd.append("--overwrite")
+            print(f"  [2/4 WM-BASIN] isolated worker (gpu_util={eff_gpu_util})", flush=True)
+            subprocess.run(worker_cmd, cwd=str(REPO_ROOT), check=True)
+        else:
+            print(f"  [2/4 WM-BASIN] reusing cached {wm_score_path.name}", flush=True)
 
-        wm_score = json.loads((slot_out_dir / "wm_basin_score.json").read_text(encoding="utf-8"))
+        wm_score = json.loads(wm_score_path.read_text(encoding="utf-8"))
 
-        # Step 3: Exact Sander '24 corpus-filtered score on the exact same responses.jsonl
-        print("  [3/3 SANDER'24] scoring cached responses.jsonl...", flush=True)
-        sctx = get_sander_ctx()
-        sander_score = score_sander24_single_file(
-            responses_path=slot_out_dir / "responses.jsonl",
-            tokenizer=sctx["tokenizer"],
-            vocab_size=sctx["vocab_size"],
-            prev_to_row=sctx["prev_to_row"],
-            green_table=sctx["green_table"],
-            gamma=args.gamma,
-            mod12=sctx["mod12"],
-        )
-        write_json_atomic(slot_out_dir / "sander24_score.json", sander_score)
+        # Step 3: Isolated subprocess for Open-Weight white-box audit (orig. 512 + train 512)
+        ow_score_path = slot_out_dir / "open_weight_score.json"
+        if args.overwrite or not ow_score_path.exists():
+            ow_cmd = [
+                sys.executable,
+                str(Path(__file__).resolve().parent / "open_weight_50m.py"),
+                "--model-path", str(hf_dir),
+                "--out-json", str(ow_score_path),
+                "--work-dir", str(args.work_dir),
+                "--teacher-model", str(args.teacher_model),
+                "--hash-key", str(args.hash_key),
+                "--gamma", str(args.gamma),
+                "--num-traces", "512",
+                "--batch-size", "16",
+            ]
+            print("  [3/4 OPEN-WEIGHT] isolated worker (orig. 512 + train 512)...", flush=True)
+            subprocess.run(ow_cmd, cwd=str(REPO_ROOT), check=True)
+        else:
+            print(f"  [3/4 OPEN-WEIGHT] reusing cached {ow_score_path.name}", flush=True)
+
+        ow_score = json.loads(ow_score_path.read_text(encoding="utf-8"))
+
+        # Step 4: Exact Sander '24 corpus-filtered score on the exact same responses.jsonl
+        sander_score_path = slot_out_dir / "sander24_score.json"
+        if args.overwrite or not sander_score_path.exists():
+            print("  [4/4 SANDER'24] scoring cached responses.jsonl...", flush=True)
+            sctx = get_sander_ctx()
+            sander_score = score_sander24_single_file(
+                responses_path=slot_out_dir / "responses.jsonl",
+                tokenizer=sctx["tokenizer"],
+                vocab_size=sctx["vocab_size"],
+                prev_to_row=sctx["prev_to_row"],
+                green_table=sctx["green_table"],
+                gamma=args.gamma,
+                mod12=sctx["mod12"],
+            )
+            write_json_atomic(sander_score_path, sander_score)
+        else:
+            print(f"  [4/4 SANDER'24] reusing cached {sander_score_path.name}", flush=True)
+            sander_score = json.loads(sander_score_path.read_text(encoding="utf-8"))
 
         elapsed_job = round(time.time() - t_job, 2)
         audit_record = {
@@ -657,6 +700,7 @@ def main() -> None:
             "reused_external_ckpt": reused_external,
             "test_pool": str(test_pool),
             "wm_basin": wm_score,
+            "open_weight": ow_score,
             "sander24": sander_score,
             "elapsed_sec": elapsed_job,
             "completed_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -675,8 +719,8 @@ def main() -> None:
         print(
             f"  [DONE] {method}/{slot.slot_id} in {elapsed_job:.1f}s (freed {cleaned_gb:.2f}GB) | "
             f"WM-Basin: rank={wm_score['rank']}/{wm_score['num_keys']} p={wm_score['p_rank']:.4f} z={wm_score['z_score']:+.2f} | "
-            f"Sander'24: z={sander_score['z_score']:+.2f} (-log10p={sander_score['neg_log10_p']:.2f}) | "
-            f"ETA~{eta_min:.1f}m",
+            f"OW(512): orig_z={ow_score['orig']['center_z']:+.2f} train_z={ow_score['train']['center_z']:+.2f} | "
+            f"Sander'24: z={sander_score['z_score']:+.2f} | ETA~{eta_min:.1f}m",
             flush=True,
         )
 

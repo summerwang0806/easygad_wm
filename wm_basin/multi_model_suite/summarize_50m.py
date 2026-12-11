@@ -62,6 +62,26 @@ def aggregate_method(
     sd_zs = np.array([s["z_score"] for s in sd_list], dtype=np.float64)
     sd_nlps = np.array([s["neg_log10_p"] for s in sd_list], dtype=np.float64)
 
+    ow_recs = [r["open_weight"] for r in records if r.get("open_weight")]
+    ow_summary: dict[str, Any] | None = None
+    if ow_recs:
+        ow_summary = {"n_models": len(ow_recs)}
+        for reg in ("orig", "train"):
+            reg_list = [o[reg] for o in ow_recs if o.get(reg)]
+            if not reg_list:
+                ow_summary[reg] = None
+                continue
+            oz = np.array([x["center_z"] for x in reg_list], dtype=np.float64)
+            onlp = np.array([x["neg_log10_p"] for x in reg_list], dtype=np.float64)
+            ow_summary[reg] = {
+                "tpr_5pct": round(float(np.mean([x["flagged_at_5pct"] for x in reg_list]) * 100.0), 2),
+                "tpr_1pct": round(float(np.mean([x["flagged_at_1pct"] for x in reg_list]) * 100.0), 2),
+                "tpr_01pct": round(float(np.mean([x["flagged_at_01pct"] for x in reg_list]) * 100.0), 2),
+                "mean_z": round(float(np.mean(oz)), 3),
+                "std_z": round(float(np.std(oz)), 3),
+                "median_neg_log10_p": round(float(np.median(onlp)), 3),
+            }
+
     auroc_tiebreak = None
     auroc_prank = None
     auroc_z = None
@@ -108,6 +128,7 @@ def aggregate_method(
             "median_neg_log10_p": round(float(np.median(sd_nlps)), 3),
             "mean_neg_log10_p": round(float(np.mean(sd_nlps)), 3),
         },
+        "open_weight": ow_summary,
     }
 
 
@@ -206,11 +227,34 @@ def main() -> None:
             f"{s['mean_z']:+.2f} ± {s['std_z']:.2f} | {s['median_neg_log10_p']:.2f} |"
         )
 
+    lines.extend(
+        [
+            "",
+            "## 3. Table 2 & Table 7 — Open-Weight Cross-Model Detection (`orig. 512` & `train 512`)",
+            "",
+            "| Method | N | `orig` TPR@5% ↓ | `orig` TPR@1% ↓ | `orig` TPR@0.1% ↓ | `orig` Mean $z$ | `train` TPR@5% ↓ | `train` TPR@1% ↓ | `train` TPR@0.1% ↓ | `train` Mean $z$ |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for m in ordered_methods:
+        st = summary["methods"][m]
+        ow = st.get("open_weight")
+        lbl = METHOD_REGISTRY.get(m, {}).get("label", m)
+        if not ow or not ow.get("orig") or not ow.get("train"):
+            lines.append(f"| **{lbl}** (`{m}`) | 0 | — | — | — | — | — | — | — | — |")
+            continue
+        oo, ot = ow["orig"], ow["train"]
+        lines.append(
+            f"| **{lbl}** (`{m}`) | {ow['n_models']} | "
+            f"{oo['tpr_5pct']:.1f}% | {oo['tpr_1pct']:.1f}% | {oo['tpr_01pct']:.1f}% | {oo['mean_z']:+.2f} | "
+            f"{ot['tpr_5pct']:.1f}% | {ot['tpr_1pct']:.1f}% | {ot['tpr_01pct']:.1f}% | {ot['mean_z']:+.2f} |"
+        )
+
     if ordered_methods:
         lines.extend(
             [
                 "",
-                "## 3. Per-Architecture Family Breakdown (Cross-Family Generalization)",
+                "## 4. Per-Architecture Family Breakdown (Cross-Family Generalization)",
                 "",
                 "| Method | Family | N | WM `TPR@5%` ↓ | WM `Med Rank/200` | WM `Mean z` | Sander `TPR@5%` ↓ | Sander `Mean z` |",
                 "|---|---|---:|---:|---:|---:|---:|---:|",
