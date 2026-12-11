@@ -117,6 +117,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--hash-key", type=int, default=15_485_863)
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace the two final output files")
+    parser.add_argument("--skip-existing-base", action="store_true",
+                        help="Reuse --base-output if it already exists instead of regenerating untrained_base")
     return parser.parse_args(argv)
 
 
@@ -149,13 +151,17 @@ def run_model(
 
     greenlist_cache = OrderedDict()
 
-    if output_path.exists() and not args.overwrite:
-        raise FileExistsError(f"{output_path} exists; pass --overwrite to replace it")
+    if output_path.exists():
+        if label == "untrained_base" and getattr(args, "skip_existing_base", False):
+            print(f"[skip] Reusing existing {label}: {output_path}", flush=True)
+            return
+        if not args.overwrite:
+            raise FileExistsError(f"{output_path} exists; pass --overwrite to replace it")
     if not model_path.exists():
         raise FileNotFoundError(f"model directory not found: {model_path}")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_suffix(output_path.suffix + ".tmp")
+    tmp_path = output_path.with_suffix(f"{output_path.suffix}.{os.getpid()}.tmp")
     print(f"Loading {label}: {model_path}", flush=True)
     engine = LLM(
         model=str(model_path),

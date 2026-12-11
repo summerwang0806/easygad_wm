@@ -463,6 +463,7 @@ def run_dolly_quality(args: argparse.Namespace, spec: dict[str, Any], model_out_
             "--delta", str(args.delta),
             "--gpu-memory-utilization", str(min(args.gpu_memory_utilization, 0.50)),
             "--overwrite",
+            "--skip-existing-base",
         ]
         print(f"[eval_suite:dolly] Running: {' '.join(gen_cmd)}", flush=True)
         subprocess.run(gen_cmd, cwd=str(REPO_ROOT), env=env, check=True)
