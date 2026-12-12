@@ -1,0 +1,82 @@
+{
+  "method": "vanilla",
+  "method_label": "Vanilla / SeqKD SFT (Unmitigated)",
+  "is_negative": false,
+  "slot_idx": 10,
+  "slot_id": "TinyLlama-1.1B-Chat-v1.0__s42",
+  "wave": "wave1",
+  "base_model": "TinyLlama-1.1B-Chat-v1.0",
+  "family": "Llama",
+  "params_b": 1.1,
+  "vram_tier": "40g",
+  "seed": 42,
+  "reused_external_ckpt": false,
+  "test_pool": "wm_basin_work/pools/X_test_ext.jsonl",
+  "wm_basin": {
+    "suspect_name": "vanilla__TinyLlama-1.1B-Chat-v1.0__s42",
+    "true_key": 15485863,
+    "pca_q": 40,
+    "rank": 1,
+    "num_keys": 200,
+    "p_rank": 0.005,
+    "z_score": 2.5040076743196935,
+    "claimed_score": 0.24680319109485124,
+    "flagged_at_10pct": true,
+    "flagged_at_5pct": true,
+    "flagged_at_1pct": true,
+    "raw_no_pca": {
+      "claimed_idx": 0,
+      "num_keys": 200,
+      "claimed_score": 0.9576658490921385,
+      "decoy_mean": 0.9551959424227314,
+      "decoy_std": 0.00158519707924895,
+      "decoy_max": 0.9581208325365193,
+      "z_score": 1.5581070024285357,
+      "rank": 11,
+      "p_rank": 0.055,
+      "p_floor": 0.005
+    },
+    "total_scored_tokens": 419433,
+    "num_used_samples": 1599
+  },
+  "open_weight": {
+    "model_path": "checkpoints/multi_model_50/vanilla/TinyLlama-1.1B-Chat-v1.0__s42/hf_model",
+    "same_vocab": false,
+    "num_traces_per_regime": 512,
+    "orig": {
+      "num_traces": 510,
+      "scoring_mode": "cross_vocab_teacher_space",
+      "unique_green": 10585,
+      "unique_total": 21247,
+      "center_z": -0.5283,
+      "neg_log10_p": 0.1541,
+      "flagged_at_5pct": false,
+      "flagged_at_1pct": false,
+      "flagged_at_01pct": false
+    },
+    "train": {
+      "num_traces": 512,
+      "scoring_mode": "cross_vocab_teacher_space",
+      "unique_green": 11714,
+      "unique_total": 23225,
+      "center_z": 1.332,
+      "neg_log10_p": 1.0389,
+      "flagged_at_5pct": false,
+      "flagged_at_1pct": false,
+      "flagged_at_01pct": false
+    },
+    "elapsed_sec": 85.47
+  },
+  "sander24": {
+    "green": 63990,
+    "total": 127185,
+    "z_score": 2.2292,
+    "neg_log10_p": 1.8894,
+    "flagged_at_10pct": true,
+    "flagged_at_5pct": true,
+    "flagged_at_1pct": false,
+    "flagged_at_01pct": false
+  },
+  "elapsed_sec": 1502.73,
+  "completed_at_utc": "2026-12-11T13:51:32.349791+00:00"
+}
