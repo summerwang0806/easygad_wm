@@ -41,8 +41,14 @@ EXTRA_BUILTIN_MODELS: dict[str, dict[str, str]] = {
     "wd_11_matched_b8_k1_s42": {
         "path": "checkpoints/warmup_debias_matched/wd_11_matched_b8_k1_s42/hf_model",
         "group": "warmup_debias",
-        "label": "Matched Distill. (Ours-2)",
-        "short_tag": r"$\theta_{\mathrm{matched}}$",
+        "label": "Matched Distill. (M1)",
+        "short_tag": r"$\theta_{\mathrm{M1}}$",
+    },
+    "wd_11_matched_b8_k1_pool128_s42": {
+        "path": "checkpoints/warmup_debias_matched/wd_11_matched_b8_k1_pool128_s42/hf_model",
+        "group": "warmup_debias",
+        "label": "Matched + Pool128 (M1+M2)",
+        "short_tag": r"$\theta_{\mathrm{M1+M2}}$",
     },
     "wd_d3f_01_vanilla": {
         "short_tag": r"$\theta_{\mathrm{wm}}$",
@@ -582,7 +588,7 @@ def parse_args() -> argparse.Namespace:
         default=[
             "wd_d3f_01_vanilla",
             "wd_11_matched_b8_k1_s42",
-            "wd_r3_dual_conf_reg",
+            "wd_11_matched_b8_k1_pool128_s42",
             "clean_warmup_control",
         ],
     )
@@ -593,8 +599,8 @@ def parse_args() -> argparse.Namespace:
         help="Register custom checkpoint as name=path (can be repeated)",
     )
     p.add_argument("--shared-axis", action="store_true", help="Use shared ref u_wm instead of per-model --own-axis")
-    p.add_argument("--radius-2d", type=str, default="auto", help="2D L2 scan radius or 'auto' (15s probe)")
-    p.add_argument("--radius-1d", type=str, default="auto", help="1D L2 slice radius or 'auto' (15s probe)")
+    p.add_argument("--radius-2d", type=str, default="75", help="2D L2 scan radius (default 75, or 'auto')")
+    p.add_argument("--radius-1d", type=str, default="150", help="1D L2 slice radius (default 150, or 'auto')")
     p.add_argument("--probe-max", type=float, default=100.0)
     p.add_argument("--grid-n", type=int, default=41, help="2D grid resolution per axis (default 41 -> 1681 pts)")
     p.add_argument("--slice-n", type=int, default=121, help="1D slice resolution per axis (default 121)")

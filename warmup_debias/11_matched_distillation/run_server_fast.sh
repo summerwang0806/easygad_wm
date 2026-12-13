@@ -181,6 +181,18 @@ for SEED in ${SEEDS}; do
       --run-dolly-quality \
       --run-lmeval \
       "${EXTRA_EVAL[@]}"
+
+    if [ "${SKIP_FIG3_SHARP:-0}" != "1" ]; then
+      echo "--- [Stage 2b/3] Rendering Fig. 3 Wide-Radius Basin Plot (±75 / ±150) for ${MODEL_NAME} ---"
+      python wm_basin/15_plot_fig3_sharp.py \
+        --work-dir "${WORK_DIR}" \
+        --out-dir "${OUT_DIR}/${MODEL_NAME}/fig3_sharp" \
+        --radius-2d "${FIG3_RADIUS_2D:-75}" \
+        --radius-1d "${FIG3_RADIUS_1D:-150}" \
+        --eval-batch-size "${EVAL_BS}" \
+        --extra-model "${MODEL_NAME}=${HF_DIR}" \
+        --models wd_d3f_01_vanilla "${MODEL_NAME}" clean_warmup_control
+    fi
   fi
 done
 
