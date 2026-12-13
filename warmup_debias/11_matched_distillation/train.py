@@ -66,6 +66,12 @@ def main() -> None:
         help="Number of random cross-response partners drawn per eligible position (>=1)",
     )
     parser.add_argument(
+        "--match-pool-size",
+        type=int,
+        default=0,
+        help="Regroup this many shuffled examples by shared predecessor tokens (0 keeps random batches)",
+    )
+    parser.add_argument(
         "--exclude-first-token",
         action="store_true",
         help="Exclude the first response token instead of matching on the final prompt token",
@@ -81,6 +87,8 @@ def main() -> None:
         parser.error("--batch-size must be >= 2 for cross-response prefix matching.")
     if args.micro_batch_size < 1:
         parser.error("--micro-batch-size must be >= 1.")
+    if args.match_pool_size < 0 or args.match_pool_size % args.batch_size:
+        parser.error("--match-pool-size must be zero or a positive multiple of --batch-size.")
 
     set_seed(args.seed)
     pair_rng = random.Random(int(args.seed) + 10_007)
@@ -105,11 +113,17 @@ def main() -> None:
     if len(ds) < args.batch_size:
         raise ValueError(f"Dataset size ({len(ds)}) is smaller than --batch-size ({args.batch_size})")
 
+    include_first = not args.exclude_first_token
+    if args.match_pool_size:
+        batch_sampler = loss_mod.PrefixBatchSampler(
+            ds, args.batch_size, args.match_pool_size, dl_gen, eos_id, include_first
+        )
+    else:
+        sampler = torch.utils.data.RandomSampler(ds, generator=dl_gen)
+        batch_sampler = torch.utils.data.BatchSampler(sampler, args.batch_size, drop_last=True)
     loader = DataLoader(
         ds,
-        batch_size=args.batch_size,
-        shuffle=True,
-        drop_last=True,
+        batch_sampler=batch_sampler,
         collate_fn=make_collate_fn(int(tokenizer.pad_token_id)),
         num_workers=2 if device == "cuda" else 0,
         pin_memory=(device == "cuda"),
@@ -122,7 +136,6 @@ def main() -> None:
     warmup_steps = int(total_steps * args.warmup_ratio)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    include_first = not args.exclude_first_token
 
     print(
         f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
@@ -143,6 +156,7 @@ def main() -> None:
     t0 = time.time()
 
     cum_positions = 0
+    cum_covered = 0
     cum_sampled = 0
     cum_total_pairs = 0
     cum_informative = 0
@@ -189,6 +203,7 @@ def main() -> None:
             global_step += 1
 
             cum_positions += stats["positions"]
+            cum_covered += stats["covered_positions"]
             cum_sampled += stats["sampled"]
             cum_total_pairs += stats["total_pairs"]
             cum_informative += stats["informative"]
@@ -234,6 +249,8 @@ def main() -> None:
             "eos_id": eos_id,
             "include_first_token": include_first,
             "overall_positions": cum_positions,
+            "overall_covered_positions": cum_covered,
+            "overall_coverage_rate": round(cum_covered / max(1, cum_positions), 6),
             "overall_sampled_locations": cum_sampled,
             "overall_match_rate": round(overall_match_rate, 6),
             "overall_total_pairs": cum_total_pairs,

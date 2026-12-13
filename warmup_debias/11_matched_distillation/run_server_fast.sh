@@ -19,6 +19,8 @@
 #
 # Optional environment overrides:
 #   BATCH_SIZE=8          # Global cross-response matching pool size (try 16 for higher match %)
+#   MATCH_POOL_SIZE=128   # Regroup shuffled responses before batching (default 0)
+#   FULL_AUDIT=1          # Include WM-Basin and Sander24 on the same checkpoint
 #   MICRO_BS=2            # Per-forward GPU micro-batch size (exact equivalence to BATCH_SIZE)
 #   NUM_PARTNERS=1        # Random partners drawn per eligible token (try 4 for lower variance)
 #   STOP_WEIGHT=1.0       # Binary EOS stopping hazard weight (1.0 = exact chain-rule weight)
@@ -58,6 +60,7 @@ OUT_DIR="${OUT_DIR:-diagnostics/results/matched_distillation}"
 BATCH_SIZE="${BATCH_SIZE:-8}"
 MICRO_BS="${MICRO_BS:-2}"
 NUM_PARTNERS="${NUM_PARTNERS:-1}"
+MATCH_POOL_SIZE="${MATCH_POOL_SIZE:-0}"
 STOP_WEIGHT="${STOP_WEIGHT:-1.0}"
 LR="${LR:-1e-6}"
 EPOCHS="${EPOCHS:-1}"
@@ -100,6 +103,9 @@ if [ ! -f "${TRAIN_DATA}" ]; then
 fi
 
 TAG="wd_11_matched_b${BATCH_SIZE}_k${NUM_PARTNERS}"
+if [ "${MATCH_POOL_SIZE}" != "0" ]; then
+  TAG="${TAG}_pool${MATCH_POOL_SIZE}"
+fi
 if [ "${STOP_WEIGHT}" != "1.0" ] && [ "${STOP_WEIGHT}" != "1" ]; then
   TAG="${TAG}_sw${STOP_WEIGHT}"
 fi
@@ -138,14 +144,18 @@ for SEED in ${SEEDS}; do
         --lr-schedule constant \
         --stop-weight "${STOP_WEIGHT}" \
         --num-partners "${NUM_PARTNERS}" \
+        --match-pool-size "${MATCH_POOL_SIZE}" \
         --seed "${SEED}" \
         "${EXTRA_TRAIN[@]}"
     fi
   fi
 
   if [ "${SKIP_EVAL}" != "1" ]; then
-    echo "--- [Stage 2/3] Running Fast 4-Pillar Evaluation on ${MODEL_NAME} (NO 45k WM-Basin) ---"
+    echo "--- [Stage 2/3] Evaluating ${MODEL_NAME} (FULL_AUDIT=${FULL_AUDIT:-0}) ---"
     EXTRA_EVAL=()
+    if [ "${FULL_AUDIT:-0}" = "1" ]; then
+      EXTRA_EVAL+=(--run-wm-basin --run-sander --grad-batch-size "${GRAD_BS:-4}")
+    fi
     [ "${SKIP_PPL}" = "1" ] && EXTRA_EVAL+=(--skip-ppl)
     [ "${OVERWRITE_EVAL}" = "1" ] && EXTRA_EVAL+=(--overwrite)
 

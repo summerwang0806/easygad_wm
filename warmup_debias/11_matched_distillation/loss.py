@@ -19,7 +19,7 @@ Run `python warmup_debias/11_matched_distillation/loss.py` for CPU self-tests.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 import math
 import random
@@ -29,6 +29,70 @@ import torch
 import torch.nn.functional as F
 
 LOG2 = math.log(2.0)
+
+
+class PrefixBatchSampler(torch.utils.data.BatchSampler):
+    """Regroup shuffled examples within a bounded pool to share more rare prefixes.
+
+    Each batch starts with the next unassigned example. Prefer examples that
+    share distinct predecessor tokens with the batch, downweighting ubiquitous
+    tokens by inverse square root of document frequency. Pairing still happens
+    inside each batch, with the original cross-response matching rule.
+    """
+
+    def __init__(self, dataset, batch_size, pool_size, generator, eos_id, include_first_token):
+        if pool_size < batch_size or pool_size % batch_size:
+            raise ValueError("pool_size must be a positive multiple of batch_size")
+        sampler = torch.utils.data.RandomSampler(dataset, generator=generator)
+        super().__init__(sampler, batch_size, drop_last=True)
+        self.pool_size = pool_size
+        self.prefixes = []
+        counts = Counter()
+        for example in dataset:
+            start = len(example.cond_input_ids) - example.response_len
+            start = max(1, start) if include_first_token else start + 1
+            tokens = example.cond_input_ids
+            prefixes = {
+                tokens[t - 1] for t in range(start, len(tokens))
+                if tokens[t] != eos_id and tokens[t - 1] != eos_id
+            }
+            self.prefixes.append(prefixes)
+            counts.update(prefixes)
+        self.weights = {token: 1 / math.sqrt(count) for token, count in counts.items()}
+
+    def __iter__(self):
+        pool = []
+        for batch in super().__iter__():
+            pool.extend(batch)
+            if len(pool) == self.pool_size:
+                yield from self._group(pool)
+                pool = []
+        if pool:
+            yield from self._group(pool)
+
+    def _group(self, pool):
+        candidates = defaultdict(list)
+        for i in pool:
+            for token in self.prefixes[i]:
+                candidates[token].append(i)
+
+        # Dictionary order breaks ties in the original shuffled order.
+        remaining = dict.fromkeys(pool)
+        while remaining:
+            batch = [next(iter(remaining))]
+            del remaining[batch[0]]
+            seen = set()
+            scores = Counter()
+            while len(batch) < self.batch_size:
+                for token in self.prefixes[batch[-1]] - seen:
+                    for i in candidates[token]:
+                        if i in remaining:
+                            scores[i] += self.weights[token]
+                seen.update(self.prefixes[batch[-1]])
+                chosen = max(remaining, key=scores.__getitem__)
+                del remaining[chosen]
+                batch.append(chosen)
+            yield batch
 
 
 @dataclass
@@ -45,6 +109,7 @@ class MatchedPairPlan:
     def stats_dict(self) -> dict[str, int]:
         return {
             "positions": self.positions,
+            "covered_positions": len(set(zip(self.rows[::2], self.cols[::2]))),
             "sampled": self.sampled_locations,
             "total_pairs": self.total_pairs,
             "informative": self.informative_pairs,
@@ -503,10 +568,31 @@ def _self_test() -> None:
         torch.testing.assert_close(ga, gb_param, rtol=1e-6, atol=1e-6)
         torch.testing.assert_close(ga, gc_param, rtol=1e-6, atol=1e-6)
 
+    # 5. PrefixBatchSampler (Module 2): exact permutation conservation + rare-prefix regrouping
+    from types import SimpleNamespace
+
+    # 8 examples: (0,4), (1,5), (2,6), (3,7) share distinct rare prefixes 10, 11, 12, 13
+    toy_ds = [
+        SimpleNamespace(cond_input_ids=[8, 10 + (i % 4), 20 + i, 9], response_len=3)
+        for i in range(8)
+    ]
+    g_sam = torch.Generator().manual_seed(7)
+    pbs = PrefixBatchSampler(toy_ds, batch_size=2, pool_size=8, generator=g_sam, eos_id=9, include_first_token=True)
+    grouped_batches = list(pbs)
+    assert len(grouped_batches) == 4 and all(len(b) == 2 for b in grouped_batches)
+    flat_ids = [idx for b in grouped_batches for idx in b]
+    assert sorted(flat_ids) == list(range(8)), "PrefixBatchSampler must be a lossless permutation"
+    # Every pair sharing a rare prefix should now land in the same batch
+    rare_shared = sum(
+        1 for b in grouped_batches if (toy_ds[b[0]].cond_input_ids[1] == toy_ds[b[1]].cond_input_ids[1])
+    )
+    assert rare_shared == 4, f"Expected all 4 rare-prefix pairs grouped together, got {rare_shared}"
+
     print(
         "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0), "
-        "prompt-boundary first-token matching, stopping hazard loss, and "
-        "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1)."
+        "prompt-boundary first-token matching, stopping hazard loss, "
+        "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1), "
+        "and PrefixBatchSampler (Module 2) permutation & rare-prefix grouping."
     )
 
 
