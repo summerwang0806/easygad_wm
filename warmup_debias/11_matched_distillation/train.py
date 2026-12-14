@@ -81,6 +81,18 @@ def main() -> None:
         action="store_true",
         help="Control ablation: permute partner endpoints within response pairs to break prefix matching",
     )
+    parser.add_argument(
+        "--content-loss-mode",
+        choices=["matched", "pair_weighted_ce"],
+        default="matched",
+        help="Content loss on informative pairs: 'matched' (M1 pairwise) or 'pair_weighted_ce' (Pair-Weighted Masked SFT)",
+    )
+    parser.add_argument(
+        "--unmatched-ce-weight",
+        type=float,
+        default=0.0,
+        help="Weight on (1/N)*sum_{t in U} CE_non_eos(t) over uncovered content positions U (default 0.0)",
+    )
     args = parser.parse_args()
 
     if args.batch_size < 2:
@@ -89,6 +101,10 @@ def main() -> None:
         parser.error("--micro-batch-size must be >= 1.")
     if args.match_pool_size < 0 or args.match_pool_size % args.batch_size:
         parser.error("--match-pool-size must be zero or a positive multiple of --batch-size.")
+    if args.unmatched_ce_weight < 0.0:
+        parser.error("--unmatched-ce-weight must be >= 0.0.")
+    if args.content_loss_mode == "pair_weighted_ce" and args.unmatched_ce_weight != 0.0:
+        parser.error("--unmatched-ce-weight cannot be nonzero when --content-loss-mode=pair_weighted_ce.")
 
     set_seed(args.seed)
     pair_rng = random.Random(int(args.seed) + 10_007)
@@ -140,6 +156,7 @@ def main() -> None:
     print(
         f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
         f"micro_bsz={args.micro_batch_size}, total_steps={total_steps}, lr={args.lr}, "
+        f"content_loss_mode={args.content_loss_mode}, unmatched_ce_weight={args.unmatched_ce_weight}, "
         f"stop_weight={args.stop_weight}, num_partners={args.num_partners}, "
         f"include_first_token={include_first}, random_control={args.random_control}, eos_id={eos_id}",
         flush=True,
@@ -157,12 +174,18 @@ def main() -> None:
 
     cum_positions = 0
     cum_covered = 0
+    cum_unmatched = 0
     cum_sampled = 0
     cum_total_pairs = 0
     cum_informative = 0
+    cum_gnorm_sum = 0.0
+    cum_clipped_steps = 0
     win_loss = 0.0
     win_mloss = 0.0
+    win_uloss = 0.0
     win_sloss = 0.0
+    win_gnorm = 0.0
+    win_clipped = 0
     win_count = 0
 
     for epoch in range(args.epochs):
@@ -182,6 +205,8 @@ def main() -> None:
                 num_partners=args.num_partners,
                 include_first_token=include_first,
                 random_control=args.random_control,
+                content_loss_mode=args.content_loss_mode,
+                unmatched_ce_weight=args.unmatched_ce_weight,
                 rng=pair_rng,
                 device=device,
             )
@@ -198,34 +223,47 @@ def main() -> None:
             for pg in optimizer.param_groups:
                 pg["lr"] = lr_now
             grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip).item())
+            clipped = int(grad_norm > args.grad_clip)
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
             global_step += 1
 
             cum_positions += stats["positions"]
             cum_covered += stats["covered_positions"]
+            cum_unmatched += stats["unmatched_positions"]
             cum_sampled += stats["sampled"]
             cum_total_pairs += stats["total_pairs"]
             cum_informative += stats["informative"]
+            cum_gnorm_sum += grad_norm
+            cum_clipped_steps += clipped
             win_loss += float(total_loss.item())
             win_mloss += float(loss_matched.item())
+            win_uloss += float(stats["loss_unmatched_ce"])
             win_sloss += float(loss_stop.item())
+            win_gnorm += grad_norm
+            win_clipped += clipped
             win_count += 1
 
             if global_step % args.log_every == 0 or global_step == 1 or global_step == total_steps:
                 match_pct = (stats["sampled"] / max(1, stats["positions"])) * 100.0
                 inf_pct = (stats["informative"] / max(1, stats["total_pairs"])) * 100.0
+                clip_pct = (win_clipped / max(1, win_count)) * 100.0
+                unm_str = f", unm_ce={win_uloss / win_count:.4f}" if args.unmatched_ce_weight > 0.0 else ""
                 print(
                     f"  step {global_step}/{total_steps} | "
                     f"loss={win_loss / win_count:.4f} "
-                    f"(match={win_mloss / win_count:.4f}, stop={win_sloss / win_count:.4f}) | "
+                    f"({args.content_loss_mode}={win_mloss / win_count:.4f}{unm_str}, stop={win_sloss / win_count:.4f}) | "
                     f"matched={match_pct:.1f}% (inf={inf_pct:.1f}%) | "
-                    f"gnorm={grad_norm:.3f} | lr={lr_now:.2e} | eta={format_eta(t0, global_step, total_steps)}",
+                    f"gnorm={win_gnorm / win_count:.3f} (clip={clip_pct:.0f}%) | "
+                    f"lr={lr_now:.2e} | eta={format_eta(t0, global_step, total_steps)}",
                     flush=True,
                 )
                 win_loss = 0.0
                 win_mloss = 0.0
+                win_uloss = 0.0
                 win_sloss = 0.0
+                win_gnorm = 0.0
+                win_clipped = 0
                 win_count = 0
 
             if global_step >= total_steps:
@@ -242,6 +280,8 @@ def main() -> None:
         args.output_dir,
         {
             "method": "11_matched_distillation",
+            "content_loss_mode": args.content_loss_mode,
+            "unmatched_ce_weight": float(args.unmatched_ce_weight),
             "model_path": model_path,
             "train_file": args.train_file,
             "steps": global_step,
@@ -250,12 +290,15 @@ def main() -> None:
             "include_first_token": include_first,
             "overall_positions": cum_positions,
             "overall_covered_positions": cum_covered,
+            "overall_unmatched_positions": cum_unmatched,
             "overall_coverage_rate": round(cum_covered / max(1, cum_positions), 6),
             "overall_sampled_locations": cum_sampled,
             "overall_match_rate": round(overall_match_rate, 6),
             "overall_total_pairs": cum_total_pairs,
             "overall_informative_pairs": cum_informative,
             "overall_informative_pair_ratio": round(overall_inf_among_pairs, 6),
+            "mean_grad_norm": round(cum_gnorm_sum / max(1, global_step), 6),
+            "grad_clip_rate": round(cum_clipped_steps / max(1, global_step), 6),
             "args": vars(args),
         },
     )

@@ -20,7 +20,7 @@ Run `python warmup_debias/11_matched_distillation/loss.py` for CPU self-tests.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import random
 from typing import Any
@@ -105,11 +105,19 @@ class MatchedPairPlan:
     rows: list[int]
     cols: list[int]
     toks: list[int]
+    eligible_rows: list[int] = field(default_factory=list)
+    eligible_cols: list[int] = field(default_factory=list)
+    eligible_targets: list[int] = field(default_factory=list)
+
+    def covered_position_set(self) -> set[tuple[int, int]]:
+        return set(zip(self.rows[::2], self.cols[::2]))
 
     def stats_dict(self) -> dict[str, int]:
+        covered = len(self.covered_position_set())
         return {
             "positions": self.positions,
-            "covered_positions": len(set(zip(self.rows[::2], self.cols[::2]))),
+            "covered_positions": covered,
+            "unmatched_positions": self.positions - covered,
             "sampled": self.sampled_locations,
             "total_pairs": self.total_pairs,
             "informative": self.informative_pairs,
@@ -151,6 +159,9 @@ def build_matched_pair_plan(
     m_cpu = attention_mask.detach().cpu().tolist() if attention_mask is not None else None
 
     groups: dict[int, dict[int, list[tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+    eligible_rows: list[int] = []
+    eligible_cols: list[int] = []
+    eligible_targets: list[int] = []
     n_positions = 0
     for row, y_seq in enumerate(y_cpu):
         seq_len = len(y_seq)
@@ -164,6 +175,9 @@ def build_matched_pair_plan(
             if prev == -100 or prev == eos_id:
                 continue
             groups[prev][row].append((row, t))
+            eligible_rows.append(row)
+            eligible_cols.append(t)
+            eligible_targets.append(target)
             n_positions += 1
 
     left: list[tuple[int, int]] = []
@@ -211,6 +225,9 @@ def build_matched_pair_plan(
         rows=e_rows,
         cols=e_cols,
         toks=e_toks,
+        eligible_rows=eligible_rows,
+        eligible_cols=eligible_cols,
+        eligible_targets=eligible_targets,
     )
 
 
@@ -309,6 +326,37 @@ def prepare_microbatch_gather_plan(
     return chunk_specs, inv_perm
 
 
+def _logsumexp_non_eos(v_logits: torch.Tensor, eos_id: int) -> torch.Tensor:
+    """Compute `logsumexp_{v != eos_id} v_logits[:, v]` using zero-copy slice views."""
+    vocab_size = v_logits.size(-1)
+    if not (0 <= eos_id < vocab_size):
+        raise ValueError(f"eos_id={eos_id} out of range for vocab_size={vocab_size}")
+    if eos_id == 0:
+        return torch.logsumexp(v_logits[:, 1:], dim=-1)
+    if eos_id == vocab_size - 1:
+        return torch.logsumexp(v_logits[:, :-1], dim=-1)
+    lse_left = torch.logsumexp(v_logits[:, :eos_id], dim=-1)
+    lse_right = torch.logsumexp(v_logits[:, eos_id + 1 :], dim=-1)
+    return torch.logaddexp(lse_left, lse_right)
+
+
+def conditional_non_eos_ce(
+    v_logits: torch.Tensor,
+    targets: torch.Tensor,
+    eos_id: int,
+) -> torch.Tensor:
+    """Exact per-position conditional cross-entropy `-log P(y | h, y != EOS)`.
+
+    Satisfies the exact chain-rule identity:
+      conditional_non_eos_ce(s, y) + BCEWithLogits(s[EOS] - lse_{v!=EOS}(s), 0) == CE_full(s, y)
+    for every non-EOS target `y != eos_id`.
+    """
+    logits_f = v_logits.float()
+    lse_non_eos = _logsumexp_non_eos(logits_f, eos_id)
+    target_scores = logits_f.gather(1, targets.unsqueeze(1)).squeeze(1)
+    return lse_non_eos - target_scores
+
+
 def binary_stopping_loss_sum(
     logits: torch.Tensor,
     labels: torch.Tensor,
@@ -327,18 +375,7 @@ def binary_stopping_loss_sum(
         return logits[0, 0, 0].float() * 0.0, 0
 
     v_logits = shift_logits[valid].float()
-    vocab_size = v_logits.size(-1)
-    if not (0 <= eos_id < vocab_size):
-        raise ValueError(f"eos_id={eos_id} out of range for vocab_size={vocab_size}")
-
-    if eos_id == 0:
-        s_neg = torch.logsumexp(v_logits[:, 1:], dim=-1)
-    elif eos_id == vocab_size - 1:
-        s_neg = torch.logsumexp(v_logits[:, :-1], dim=-1)
-    else:
-        lse_left = torch.logsumexp(v_logits[:, :eos_id], dim=-1)
-        lse_right = torch.logsumexp(v_logits[:, eos_id + 1 :], dim=-1)
-        s_neg = torch.logaddexp(lse_left, lse_right)
+    s_neg = _logsumexp_non_eos(v_logits, eos_id)
 
     eta = v_logits[:, eos_id] - s_neg
     is_eos = (shift_labels[valid] == eos_id).float()
@@ -358,15 +395,34 @@ def forward_chunked_matched_and_stop_loss(
     num_partners: int = 1,
     include_first_token: bool = True,
     random_control: bool = False,
+    content_loss_mode: str = "matched",
+    unmatched_ce_weight: float = 0.0,
     rng: Any = None,
     device: str | torch.device = "cpu",
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, int]]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
     """Run micro-batched forward passes while matching pairs across the FULL global batch.
 
     `forward_fn(mb_input_ids, mb_attention_mask)` must return unshifted `[mB, T_mb, V]` logits.
     Each micro-batch trims trailing right-padding to its active sequence length and immediately
     frees the full `[mB, T_mb, V]` logit tensor after gathering sparse scalar entries.
+
+    Supported ablation modes (preserving the exact same `MatchedPairPlan`):
+      - `content_loss_mode="matched"` (default): cross-response prefix-matched pairwise loss.
+      - `content_loss_mode="pair_weighted_ce"`: Pair-Weighted Masked SFT control. Replaces
+        each informative pair's `softplus(-m_ij)` with `(CE_i + CE_j) / 2` (EOS-excluded
+        conditional CE), keeping identical positions, multiplicities, equal-target constant,
+        and `plan.total_pairs` denominator.
+      - `unmatched_ce_weight > 0.0`: adds `unmatched_ce_weight * (1/N) * sum_{t in U} CE_t`
+        (EOS-excluded conditional CE over uncovered non-EOS positions `U`, normalized by
+        total eligible content positions `N = plan.positions`) without rescaling `loss_matched`.
     """
+    if content_loss_mode not in ("matched", "pair_weighted_ce"):
+        raise ValueError(f"Unsupported content_loss_mode={content_loss_mode!r}")
+    if unmatched_ce_weight < 0.0:
+        raise ValueError(f"unmatched_ce_weight must be >= 0.0, got {unmatched_ce_weight}")
+    if content_loss_mode == "pair_weighted_ce" and unmatched_ce_weight != 0.0:
+        raise ValueError("unmatched_ce_weight cannot be combined with content_loss_mode='pair_weighted_ce'")
+
     bsz = input_ids.size(0)
     plan = build_matched_pair_plan(
         labels,
@@ -379,13 +435,46 @@ def forward_chunked_matched_and_stop_loss(
         random_control=random_control,
     )
     chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
+    num_chunks = len(chunk_specs)
+
+    # Pre-partition endpoint multiplicities for pair_weighted_ce (exact same endpoints & counts as M1).
+    pw_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    pw_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    pw_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+    pw_chunk_mults: list[list[float]] = [[] for _ in range(num_chunks)]
+    if content_loss_mode == "pair_weighted_ce" and plan.informative_pairs > 0:
+        # In plan.rows/cols/toks, entries 4*k+0 and 4*k+2 are the true targets (i,t,a) and (j,s,b).
+        endpoint_counts = Counter(zip(plan.rows[::2], plan.cols[::2], plan.toks[::2]))
+        for (r, col, tok), mult in endpoint_counts.items():
+            c = r // micro_batch_size
+            pw_chunk_rows[c].append(r - chunk_specs[c].r_start)
+            pw_chunk_cols[c].append(col)
+            pw_chunk_toks[c].append(tok)
+            pw_chunk_mults[c].append(float(mult))
+
+    # Pre-partition uncovered non-EOS content positions U for unmatched CE ablation.
+    unm_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    unm_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    unm_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+    unmatched_count_check = 0
+    if unmatched_ce_weight > 0.0 and plan.positions > 0:
+        covered_set = plan.covered_position_set()
+        for r, col, tok in zip(plan.eligible_rows, plan.eligible_cols, plan.eligible_targets):
+            if (r, col) not in covered_set:
+                c = r // micro_batch_size
+                unm_chunk_rows[c].append(r - chunk_specs[c].r_start)
+                unm_chunk_cols[c].append(col)
+                unm_chunk_toks[c].append(tok)
+                unmatched_count_check += 1
 
     gathered_chunks: list[torch.Tensor] = []
+    pw_ce_sum_total: torch.Tensor | None = None
+    unm_ce_sum_total: torch.Tensor | None = None
     stop_sum_total: torch.Tensor | None = None
     stop_count_total = 0
     zero_anchor: torch.Tensor | None = None
 
-    for spec in chunk_specs:
+    for c_idx, spec in enumerate(chunk_specs):
         rs, re = spec.r_start, spec.r_end
         mb_mask_cpu = attention_mask[rs:re]
         # Trim trailing padding columns within this micro-batch (safe because all active
@@ -394,6 +483,10 @@ def forward_chunked_matched_and_stop_loss(
         max_len = max(2, int(active_lens.max().item()))
         if spec.cols:
             max_len = max(max_len, max(spec.cols) + 2)
+        if pw_chunk_cols[c_idx]:
+            max_len = max(max_len, max(pw_chunk_cols[c_idx]) + 2)
+        if unm_chunk_cols[c_idx]:
+            max_len = max(max_len, max(unm_chunk_cols[c_idx]) + 2)
         max_len = min(max_len, input_ids.size(1))
 
         mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
@@ -404,11 +497,28 @@ def forward_chunked_matched_and_stop_loss(
         if zero_anchor is None:
             zero_anchor = mb_logits[0, 0, 0].float() * 0.0
 
-        if spec.local_rows:
-            lr_t = torch.tensor(spec.local_rows, device=mb_logits.device, dtype=torch.long)
-            c_t = torch.tensor(spec.cols, device=mb_logits.device, dtype=torch.long)
-            v_t = torch.tensor(spec.toks, device=mb_logits.device, dtype=torch.long)
-            gathered_chunks.append(mb_logits[lr_t, c_t, v_t].float())
+        if content_loss_mode == "matched":
+            if spec.local_rows:
+                lr_t = torch.tensor(spec.local_rows, device=mb_logits.device, dtype=torch.long)
+                c_t = torch.tensor(spec.cols, device=mb_logits.device, dtype=torch.long)
+                v_t = torch.tensor(spec.toks, device=mb_logits.device, dtype=torch.long)
+                gathered_chunks.append(mb_logits[lr_t, c_t, v_t].float())
+        else:
+            if pw_chunk_rows[c_idx]:
+                lr_t = torch.tensor(pw_chunk_rows[c_idx], device=mb_logits.device, dtype=torch.long)
+                c_t = torch.tensor(pw_chunk_cols[c_idx], device=mb_logits.device, dtype=torch.long)
+                v_t = torch.tensor(pw_chunk_toks[c_idx], device=mb_logits.device, dtype=torch.long)
+                w_t = torch.tensor(pw_chunk_mults[c_idx], device=mb_logits.device, dtype=torch.float32)
+                pos_ce = conditional_non_eos_ce(mb_logits[lr_t, c_t, :], v_t, eos_id)
+                mb_pw_sum = (pos_ce * w_t).sum()
+                pw_ce_sum_total = mb_pw_sum if pw_ce_sum_total is None else (pw_ce_sum_total + mb_pw_sum)
+
+        if unmatched_ce_weight > 0.0 and unm_chunk_rows[c_idx]:
+            lr_t = torch.tensor(unm_chunk_rows[c_idx], device=mb_logits.device, dtype=torch.long)
+            c_t = torch.tensor(unm_chunk_cols[c_idx], device=mb_logits.device, dtype=torch.long)
+            v_t = torch.tensor(unm_chunk_toks[c_idx], device=mb_logits.device, dtype=torch.long)
+            mb_unm_sum = conditional_non_eos_ce(mb_logits[lr_t, c_t, :], v_t, eos_id).sum()
+            unm_ce_sum_total = mb_unm_sum if unm_ce_sum_total is None else (unm_ce_sum_total + mb_unm_sum)
 
         if stop_weight != 0.0:
             mb_stop_sum, mb_stop_n = binary_stopping_loss_sum(mb_logits, mb_lbl, eos_id)
@@ -418,22 +528,43 @@ def forward_chunked_matched_and_stop_loss(
         del mb_logits
 
     assert zero_anchor is not None
-    if gathered_chunks:
-        cat_scores = torch.cat(gathered_chunks, dim=0)
-        perm_t = torch.tensor(inv_perm, device=cat_scores.device, dtype=torch.long)
-        ordered_scores = cat_scores[perm_t]
+    if content_loss_mode == "matched":
+        if gathered_chunks:
+            cat_scores = torch.cat(gathered_chunks, dim=0)
+            perm_t = torch.tensor(inv_perm, device=cat_scores.device, dtype=torch.long)
+            ordered_scores = cat_scores[perm_t]
+        else:
+            ordered_scores = None
+        loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
     else:
-        ordered_scores = None
+        if plan.informative_pairs == 0 or pw_ce_sum_total is None:
+            const = LOG2 if plan.total_pairs > 0 else 0.0
+            loss_matched = zero_anchor * 0.0 + const
+        else:
+            equal_term = (plan.total_pairs - plan.informative_pairs) * LOG2
+            loss_matched = (0.5 * pw_ce_sum_total + equal_term) / float(plan.total_pairs)
 
-    loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
+    if unmatched_ce_weight > 0.0 and unm_ce_sum_total is not None and plan.positions > 0:
+        loss_unmatched_ce = unm_ce_sum_total / float(plan.positions)
+    else:
+        loss_unmatched_ce = zero_anchor * 0.0
+
     if stop_weight != 0.0 and stop_sum_total is not None and stop_count_total > 0:
         loss_stop = stop_sum_total / float(stop_count_total)
     else:
         loss_stop = zero_anchor * 0.0
 
-    total_loss = loss_matched + float(stop_weight) * loss_stop
-    stats = plan.stats_dict()
+    total_loss = (
+        loss_matched
+        + float(unmatched_ce_weight) * loss_unmatched_ce
+        + float(stop_weight) * loss_stop
+    )
+    stats: dict[str, Any] = plan.stats_dict()
     stats["stop_positions"] = stop_count_total
+    stats["content_loss_mode"] = content_loss_mode
+    stats["loss_unmatched_ce"] = float(loss_unmatched_ce.detach().item())
+    if unmatched_ce_weight > 0.0:
+        assert unmatched_count_check == stats["unmatched_positions"]
     return total_loss, loss_matched, loss_stop, stats
 
 
@@ -588,9 +719,123 @@ def _self_test() -> None:
     )
     assert rare_shared == 4, f"Expected all 4 rare-prefix pairs grouped together, got {rare_shared}"
 
+    # 6. Chain-rule exact identity: conditional_non_eos_ce + stop_bce == full-vocab CE
+    toy_logits = torch.randn(12, 11, dtype=torch.float32)
+    toy_targets = torch.tensor([0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 2, 5], dtype=torch.long)  # all != eos_id(9)
+    full_ce = F.cross_entropy(toy_logits, toy_targets, reduction="none")
+    cond_ce = conditional_non_eos_ce(toy_logits, toy_targets, eos_id=9)
+    eta_toy = toy_logits[:, 9] - _logsumexp_non_eos(toy_logits, eos_id=9)
+    stop_bce = F.binary_cross_entropy_with_logits(eta_toy, torch.zeros_like(eta_toy), reduction="none")
+    torch.testing.assert_close(cond_ce + stop_bce, full_ce, rtol=1e-6, atol=1e-6)
+
+    # 7. Pair-Weighted Masked SFT (`pair_weighted_ce`) & M1 + Unmatched CE (`unmatched_ce_weight=1.0`)
+    #    Verify exact formula match and mB=4 vs mB=2 vs mB=1 equivalence.
+    def run_ablation_with_mb(mb_size: int, content_mode: str, unm_w: float):
+        embed.zero_grad(set_to_none=True)
+        head.zero_grad(set_to_none=True)
+
+        def fwd(ids_chunk: torch.Tensor, mask_chunk: torch.Tensor) -> torch.Tensor:
+            h = embed(ids_chunk) * mask_chunk.unsqueeze(-1).to(torch.float64)
+            csum = torch.cumsum(h, dim=1)
+            denom = torch.arange(1, h.size(1) + 1, dtype=torch.float64, device=h.device).view(1, -1, 1)
+            return head(csum / denom)
+
+        tot, lc, ls, st = forward_chunked_matched_and_stop_loss(
+            fwd,
+            inp,
+            mask,
+            lbl,
+            9,
+            micro_batch_size=mb_size,
+            stop_weight=1.0,
+            num_partners=2,
+            include_first_token=True,
+            content_loss_mode=content_mode,
+            unmatched_ce_weight=unm_w,
+            rng=random.Random(999),
+        )
+        tot.backward()
+        grads = [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+        return tot.detach(), lc.detach(), ls.detach(), st, grads
+
+    # 7a. Pair-Weighted Masked SFT: exact match vs explicit pair-by-pair loop + mB equivalence
+    pw_tot4, pw_lc4, pw_ls4, pw_st4, pw_g4 = run_ablation_with_mb(4, "pair_weighted_ce", 0.0)
+    pw_tot2, pw_lc2, pw_ls2, pw_st2, pw_g2 = run_ablation_with_mb(2, "pair_weighted_ce", 0.0)
+    pw_tot1, pw_lc1, pw_ls1, pw_st1, pw_g1 = run_ablation_with_mb(1, "pair_weighted_ce", 0.0)
+    assert pw_st4["covered_positions"] == st4["covered_positions"]
+    assert pw_st4["total_pairs"] == st4["total_pairs"] and pw_st4["informative"] == st4["informative"]
+    torch.testing.assert_close(pw_tot4, pw_tot2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(pw_tot4, pw_tot1, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(pw_lc4, pw_lc2, rtol=1e-6, atol=1e-6)
+    for ga, gb_param, gc_param in zip(pw_g4, pw_g2, pw_g1):
+        torch.testing.assert_close(ga, gb_param, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(ga, gc_param, rtol=1e-6, atol=1e-6)
+
+    # Explicit pair-by-pair reference for pair_weighted_ce
+    with torch.no_grad():
+        h_full = embed(inp) * mask.unsqueeze(-1).to(torch.float64)
+        denom_full = torch.arange(1, h_full.size(1) + 1, dtype=torch.float64).view(1, -1, 1)
+        full_logits = head(torch.cumsum(h_full, dim=1) / denom_full).float()
+        ref_plan = build_matched_pair_plan(
+            lbl, 9, input_ids=inp, attention_mask=mask, rng=random.Random(999),
+            num_partners=2, include_first_token=True,
+        )
+        pair_ce_sum = 0.0
+        for k in range(ref_plan.informative_pairs):
+            ri, ci, ai = ref_plan.rows[4 * k], ref_plan.cols[4 * k], ref_plan.toks[4 * k]
+            rj, cj, bj = ref_plan.rows[4 * k + 2], ref_plan.cols[4 * k + 2], ref_plan.toks[4 * k + 2]
+            ce_i = conditional_non_eos_ce(full_logits[ri, ci].unsqueeze(0), torch.tensor([ai]), 9).item()
+            ce_j = conditional_non_eos_ce(full_logits[rj, cj].unsqueeze(0), torch.tensor([bj]), 9).item()
+            pair_ce_sum += 0.5 * (ce_i + ce_j)
+        ref_pw_lc = (pair_ce_sum + (ref_plan.total_pairs - ref_plan.informative_pairs) * LOG2) / ref_plan.total_pairs
+        assert abs(float(pw_lc4.item()) - ref_pw_lc) < 1e-6
+
+    # Confirm Pair-Weighted Masked SFT responds to additive prefix bias (unlike Matched Loss where gb == 0)
+    bias_pw = torch.randn(11, 11, dtype=torch.float64, requires_grad=True)
+    logits_pw_base = torch.randn(4, 9, 11, dtype=torch.float64)
+    pw_shift_tot, _, _, _ = forward_chunked_matched_and_stop_loss(
+        lambda ids_c, _m: (logits_pw_base[: ids_c.size(0), : ids_c.size(1)] + bias_pw[ids_c]),
+        inp,
+        mask,
+        lbl,
+        9,
+        micro_batch_size=4,
+        stop_weight=0.0,
+        num_partners=2,
+        include_first_token=True,
+        content_loss_mode="pair_weighted_ce",
+        rng=random.Random(999),
+    )
+    gb_pw = torch.autograd.grad(pw_shift_tot, bias_pw)[0]
+    assert gb_pw.norm().item() > 0.0, "Expected nonzero bias gradient for pair_weighted_ce"
+
+    # 7b. M1 + Unmatched CE: exact partition + exact formula match + mB equivalence
+    unm_tot4, unm_lc4, unm_ls4, unm_st4, unm_g4 = run_ablation_with_mb(4, "matched", 1.0)
+    unm_tot2, unm_lc2, unm_ls2, unm_st2, unm_g2 = run_ablation_with_mb(2, "matched", 1.0)
+    unm_tot1, unm_lc1, unm_ls1, unm_st1, unm_g1 = run_ablation_with_mb(1, "matched", 1.0)
+    assert unm_st4["covered_positions"] + unm_st4["unmatched_positions"] == unm_st4["positions"]
+    assert unm_st4["unmatched_positions"] > 0, "Expected at least one uncovered position in toy fixture"
+    torch.testing.assert_close(unm_lc4, lm4, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(unm_tot4, unm_tot2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(unm_tot4, unm_tot1, rtol=1e-6, atol=1e-6)
+    for ga, gb_param, gc_param in zip(unm_g4, unm_g2, unm_g1):
+        torch.testing.assert_close(ga, gb_param, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(ga, gc_param, rtol=1e-6, atol=1e-6)
+
+    with torch.no_grad():
+        cov_set = ref_plan.covered_position_set()
+        unm_sum = 0.0
+        for r, c, y_tok in zip(ref_plan.eligible_rows, ref_plan.eligible_cols, ref_plan.eligible_targets):
+            if (r, c) not in cov_set:
+                unm_sum += conditional_non_eos_ce(full_logits[r, c].unsqueeze(0), torch.tensor([y_tok]), 9).item()
+        ref_unm_loss = unm_sum / float(ref_plan.positions)
+        assert abs(unm_st4["loss_unmatched_ce"] - ref_unm_loss) < 1e-6
+        assert abs(float(unm_tot4.item()) - (float(lm4.item()) + ref_unm_loss + float(ls4.item()))) < 1e-6
+
     print(
         "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0), "
         "prompt-boundary first-token matching, stopping hazard loss, "
+        "chain-rule non-EOS CE identity, Pair-Weighted Masked SFT, M1+Unmatched CE, "
         "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1), "
         "and PrefixBatchSampler (Module 2) permutation & rare-prefix grouping."
     )
