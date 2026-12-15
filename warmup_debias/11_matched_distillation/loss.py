@@ -568,6 +568,619 @@ def forward_chunked_matched_and_stop_loss(
     return total_loss, loss_matched, loss_stop, stats
 
 
+@dataclass
+class PromptSwapPlan:
+    """Batch-level pairing plan for length-normalized Prompt-Swap contrastive loss."""
+
+    pairs: list[tuple[int, int]]
+    prompt_ids: list[list[int]]
+    resp_ids: list[list[int]]
+    boundary_tokens: list[int]
+    skipped_examples: int
+    total_examples: int
+    max_resp_len: int
+
+
+def build_prompt_swap_plan(
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    labels: torch.Tensor,
+    *,
+    max_resp_len: int = 0,
+    require_boundary_match: bool = True,
+    rng: Any = None,
+) -> PromptSwapPlan:
+    """Extract (prompt, response) slices and form boundary-matched pairs across the batch.
+
+    When `require_boundary_match=True` (default), two examples `(i, j)` are only paired if
+    their final prompt tokens `prompt_i[-1]` and `prompt_j[-1]` match (ensuring the first
+    response token shares an identical predecessor token under 1-gram KGW).
+    `max_resp_len == 0` uses the full response (including EOS); `max_resp_len > 0` truncates
+    each response to its first `max_resp_len` tokens.
+    """
+    if input_ids.ndim != 2 or labels.shape != input_ids.shape or attention_mask.shape != input_ids.shape:
+        raise ValueError("Expected 2D input_ids, attention_mask, labels with identical [B, T] shape")
+    if max_resp_len < 0:
+        raise ValueError(f"max_resp_len must be >= 0, got {max_resp_len}")
+
+    rng = rng if rng is not None else random
+    bsz = input_ids.size(0)
+    x_cpu = input_ids.detach().cpu().tolist()
+    m_cpu = attention_mask.detach().cpu().tolist()
+    y_cpu = labels.detach().cpu().tolist()
+
+    prompt_ids_list: list[list[int]] = []
+    resp_ids_list: list[list[int]] = []
+    boundary_tokens: list[int] = []
+    groups: dict[int, list[int]] = defaultdict(list)
+
+    for row in range(bsz):
+        seq_x = x_cpu[row]
+        seq_m = m_cpu[row]
+        seq_y = y_cpu[row]
+        active_len = sum(1 for v in seq_m if v != 0)
+        resp_start = -1
+        for t in range(active_len):
+            if seq_y[t] != -100:
+                resp_start = t
+                break
+        if resp_start < 1 or resp_start >= active_len:
+            prompt_ids_list.append([])
+            resp_ids_list.append([])
+            boundary_tokens.append(-1)
+            continue
+
+        resp_end = resp_start
+        while resp_end < active_len and seq_y[resp_end] != -100:
+            resp_end += 1
+
+        p_ids = seq_x[:resp_start]
+        r_ids = seq_y[resp_start:resp_end]
+        if max_resp_len > 0:
+            r_ids = r_ids[:max_resp_len]
+        if not r_ids:
+            prompt_ids_list.append([])
+            resp_ids_list.append([])
+            boundary_tokens.append(-1)
+            continue
+
+        b_tok = int(p_ids[-1])
+        prompt_ids_list.append(p_ids)
+        resp_ids_list.append(r_ids)
+        boundary_tokens.append(b_tok)
+        group_key = b_tok if require_boundary_match else 0
+        groups[group_key].append(row)
+
+    pairs: list[tuple[int, int]] = []
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        shuffled = list(rows)
+        rng.shuffle(shuffled)
+        for k in range(0, len(shuffled) - 1, 2):
+            pairs.append((shuffled[k], shuffled[k + 1]))
+
+    skipped = bsz - 2 * len(pairs)
+    return PromptSwapPlan(
+        pairs=pairs,
+        prompt_ids=prompt_ids_list,
+        resp_ids=resp_ids_list,
+        boundary_tokens=boundary_tokens,
+        skipped_examples=skipped,
+        total_examples=bsz,
+        max_resp_len=max_resp_len,
+    )
+
+
+def mean_response_logprob_from_logits(
+    logits: torch.Tensor,
+    prompt_lens: list[int],
+    resp_lens: list[int],
+    resp_targets: list[list[int]],
+) -> list[torch.Tensor]:
+    """Compute length-normalized mean log-prob `(1/L) sum_u log p(r_u | q, r_{<u})` per row."""
+    out: list[torch.Tensor] = []
+    for row, (p_len, r_len, targets) in enumerate(zip(prompt_lens, resp_lens, resp_targets)):
+        if r_len <= 0:
+            out.append(logits[row, 0, 0].float() * 0.0)
+            continue
+        # Predicting r[0..r_len-1] uses logits at positions p_len-1 .. p_len+r_len-2.
+        pos_logits = logits[row, p_len - 1 : p_len - 1 + r_len, :].float()
+        tgt_t = torch.tensor(targets, device=logits.device, dtype=torch.long)
+        neg_logp = F.cross_entropy(pos_logits, tgt_t, reduction="mean")
+        out.append(-neg_logp)
+    return out
+
+
+def _collate_seq_list(
+    seqs: list[list[int]],
+    pad_id: int,
+    device: str | torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    max_len = max(len(s) for s in seqs)
+    bsz = len(seqs)
+    ids = torch.full((bsz, max_len), pad_id, dtype=torch.long)
+    mask = torch.zeros((bsz, max_len), dtype=torch.long)
+    for row, s in enumerate(seqs):
+        n = len(s)
+        ids[row, :n] = torch.tensor(s, dtype=torch.long)
+        mask[row, :n] = 1
+    return ids.to(device, non_blocking=True), mask.to(device, non_blocking=True)
+
+
+def _eval_seq_mean_logprobs_chunked(
+    forward_fn: Any,
+    prompts: list[list[int]],
+    resps: list[list[int]],
+    pad_id: int,
+    micro_batch_size: int,
+    device: str | torch.device,
+) -> list[torch.Tensor]:
+    """Run micro-batched forward passes over `(prompt, resp)` pairs and return scalar mean log-probs."""
+    results: list[torch.Tensor] = []
+    n = len(prompts)
+    for start in range(0, n, micro_batch_size):
+        end = min(n, start + micro_batch_size)
+        sub_p = prompts[start:end]
+        sub_r = resps[start:end]
+        seqs = [p + r for p, r in zip(sub_p, sub_r)]
+        mb_ids, mb_mask = _collate_seq_list(seqs, pad_id, device)
+        mb_logits = forward_fn(mb_ids, mb_mask)
+        results.extend(
+            mean_response_logprob_from_logits(
+                mb_logits,
+                [len(p) for p in sub_p],
+                [len(r) for r in sub_r],
+                sub_r,
+            )
+        )
+        del mb_logits
+    return results
+
+
+def forward_prompt_swap_loss(
+    forward_fn: Any,
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    labels: torch.Tensor,
+    pad_id: int,
+    *,
+    micro_batch_size: int = 2,
+    max_resp_len: int = 0,
+    beta: float = 1.0,
+    require_boundary_match: bool = True,
+    rng: Any = None,
+    device: str | torch.device = "cpu",
+    accumulate_backward: bool = False,
+    loss_scale: float = 1.0,
+) -> tuple[torch.Tensor, dict[str, Any]]:
+    """Standalone length-normalized Prompt-Swap contrastive loss.
+
+    For each boundary-matched pair `(i, j)`:
+      D_ij = [l_bar(r_i | q_i) - l_bar(r_i | q_j)] + [l_bar(r_j | q_j) - l_bar(r_j | q_i)]
+      L_ij = softplus(-beta * D_ij)
+
+    When `accumulate_backward=True`, each pair runs its own forward+backward immediately and
+    frees its computation graph before moving to the next pair (constant O(micro_batch_size)
+    peak activation memory, bit-exact gradients). Returns detached scalar mean loss in that mode.
+    """
+    plan = build_prompt_swap_plan(
+        input_ids,
+        attention_mask,
+        labels,
+        max_resp_len=max_resp_len,
+        require_boundary_match=require_boundary_match,
+        rng=rng,
+    )
+    num_pairs = len(plan.pairs)
+    if num_pairs == 0:
+        zero = torch.tensor(0.0, device=device, dtype=torch.float32)
+        return zero, {
+            "swap_pairs": 0,
+            "swap_skipped_examples": plan.skipped_examples,
+            "swap_total_examples": plan.total_examples,
+            "swap_mean_D": 0.0,
+            "swap_mean_sigma_neg_D": 0.0,
+            "swap_mean_pos_nll": 0.0,
+            "swap_mean_neg_nll": 0.0,
+            "loss_prompt_swap": 0.0,
+        }
+
+    pair_losses: list[torch.Tensor] = []
+    d_vals: list[float] = []
+    sig_vals: list[float] = []
+    pos_nlls: list[float] = []
+    neg_nlls: list[float] = []
+
+    for i, j in plan.pairs:
+        q_i, r_i = plan.prompt_ids[i], plan.resp_ids[i]
+        q_j, r_j = plan.prompt_ids[j], plan.resp_ids[j]
+        # Order: (q_i, r_i), (q_j, r_j), (q_j, r_i), (q_i, r_j)
+        l_ii, l_jj, l_ji, l_ij = _eval_seq_mean_logprobs_chunked(
+            forward_fn,
+            [q_i, q_j, q_j, q_i],
+            [r_i, r_j, r_i, r_j],
+            pad_id,
+            micro_batch_size,
+            device,
+        )
+        margin = (l_ii - l_ji) + (l_jj - l_ij)
+        loss_pair = F.softplus(-float(beta) * margin)
+
+        d_val = float(margin.detach().item())
+        d_vals.append(d_val)
+        sig_vals.append(float(torch.sigmoid(torch.tensor(-float(beta) * d_val)).item()))
+        pos_nlls.extend((-float(l_ii.detach().item()), -float(l_jj.detach().item())))
+        neg_nlls.extend((-float(l_ji.detach().item()), -float(l_ij.detach().item())))
+
+        if accumulate_backward:
+            scaled = (float(loss_scale) / float(num_pairs)) * loss_pair
+            scaled.backward()
+            pair_losses.append(loss_pair.detach())
+        else:
+            pair_losses.append(loss_pair)
+
+    mean_loss = torch.stack(pair_losses).mean()
+    stats = {
+        "swap_pairs": num_pairs,
+        "swap_skipped_examples": plan.skipped_examples,
+        "swap_total_examples": plan.total_examples,
+        "swap_mean_D": sum(d_vals) / len(d_vals),
+        "swap_mean_sigma_neg_D": sum(sig_vals) / len(sig_vals),
+        "swap_mean_pos_nll": sum(pos_nlls) / len(pos_nlls),
+        "swap_mean_neg_nll": sum(neg_nlls) / len(neg_nlls),
+        "loss_prompt_swap": float(mean_loss.detach().item()),
+    }
+    return mean_loss, stats
+
+
+def forward_and_backward_matched_stop_and_prompt_swap(
+    forward_fn: Any,
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    labels: torch.Tensor,
+    eos_id: int,
+    pad_id: int,
+    *,
+    micro_batch_size: int = 2,
+    stop_weight: float = 1.0,
+    num_partners: int = 1,
+    include_first_token: bool = True,
+    random_control: bool = False,
+    content_loss_mode: str = "matched",
+    unmatched_ce_weight: float = 0.0,
+    prompt_swap_weight: float = 0.0,
+    prompt_swap_max_len: int = 0,
+    prompt_swap_beta: float = 1.0,
+    prompt_swap_require_boundary: bool = True,
+    only_prompt_swap: bool = False,
+    rng: Any = None,
+    swap_rng: Any = None,
+    device: str | torch.device = "cpu",
+) -> tuple[float, float, float, float, dict[str, Any]]:
+    """Exact 2x-forward, low-VRAM forward+backward for Matched + Stop + Prompt-Swap.
+
+    Reuses the positive forward pass `(q_i, r_i)` already performed by Matched+Stop to obtain
+    `l_bar(r_i | q_i)` with zero extra positive forwards, then uses the exact chain-rule
+    identity:
+        d/dtheta softplus(-beta * D_ij) = -beta * sigmoid(-beta * D_ij) * dD_ij/dtheta
+    so each swapped pair `[q_j + r_i, q_i + r_j]` runs its own micro-batched forward+backward
+    immediately and frees its graph, before adding the exact positive surrogate term
+    `-sum_i w_i * l_bar(r_i | q_i)` into the positive backward pass.
+
+    Returns `(total_loss_val, content_loss_val, stop_loss_val, swap_loss_val, stats)`.
+    """
+    if only_prompt_swap:
+        if prompt_swap_weight <= 0.0:
+            raise ValueError("only_prompt_swap=True requires prompt_swap_weight > 0.0")
+        swap_loss, swap_stats = forward_prompt_swap_loss(
+            forward_fn,
+            input_ids,
+            attention_mask,
+            labels,
+            pad_id,
+            micro_batch_size=micro_batch_size,
+            max_resp_len=prompt_swap_max_len,
+            beta=prompt_swap_beta,
+            require_boundary_match=prompt_swap_require_boundary,
+            rng=swap_rng if swap_rng is not None else rng,
+            device=device,
+            accumulate_backward=True,
+            loss_scale=prompt_swap_weight,
+        )
+        # Populate compatible keys for logging/summary
+        stats: dict[str, Any] = {
+            "positions": 0,
+            "covered_positions": 0,
+            "unmatched_positions": 0,
+            "sampled": 0,
+            "total_pairs": 0,
+            "informative": 0,
+            "different_prefix": 0,
+            "stop_positions": 0,
+            "content_loss_mode": "only_prompt_swap",
+            "loss_unmatched_ce": 0.0,
+            **swap_stats,
+        }
+        swap_val = float(swap_loss.item())
+        return float(prompt_swap_weight) * swap_val, 0.0, 0.0, swap_val, stats
+
+    if prompt_swap_weight <= 0.0:
+        total_loss, loss_matched, loss_stop, stats = forward_chunked_matched_and_stop_loss(
+            forward_fn,
+            input_ids,
+            attention_mask,
+            labels,
+            eos_id,
+            micro_batch_size=micro_batch_size,
+            stop_weight=stop_weight,
+            num_partners=num_partners,
+            include_first_token=include_first_token,
+            random_control=random_control,
+            content_loss_mode=content_loss_mode,
+            unmatched_ce_weight=unmatched_ce_weight,
+            rng=rng,
+            device=device,
+        )
+        total_loss.backward()
+        stats.update(
+            {
+                "swap_pairs": 0,
+                "swap_skipped_examples": 0,
+                "swap_total_examples": int(input_ids.size(0)),
+                "swap_mean_D": 0.0,
+                "swap_mean_sigma_neg_D": 0.0,
+                "swap_mean_pos_nll": 0.0,
+                "swap_mean_neg_nll": 0.0,
+                "loss_prompt_swap": 0.0,
+            }
+        )
+        return (
+            float(total_loss.detach().item()),
+            float(loss_matched.detach().item()),
+            float(loss_stop.detach().item()),
+            0.0,
+            stats,
+        )
+
+    # Combined mode: Matched + Stop + Prompt-Swap with shared positive forward (exact 2x forward).
+    if content_loss_mode not in ("matched", "pair_weighted_ce"):
+        raise ValueError(f"Unsupported content_loss_mode={content_loss_mode!r}")
+    if unmatched_ce_weight < 0.0:
+        raise ValueError(f"unmatched_ce_weight must be >= 0.0, got {unmatched_ce_weight}")
+    if content_loss_mode == "pair_weighted_ce" and unmatched_ce_weight != 0.0:
+        raise ValueError("unmatched_ce_weight cannot be combined with content_loss_mode='pair_weighted_ce'")
+
+    bsz = input_ids.size(0)
+    plan = build_matched_pair_plan(
+        labels,
+        eos_id,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+        rng=rng,
+        num_partners=num_partners,
+        include_first_token=include_first_token,
+        random_control=random_control,
+    )
+    swap_plan = build_prompt_swap_plan(
+        input_ids,
+        attention_mask,
+        labels,
+        max_resp_len=prompt_swap_max_len,
+        require_boundary_match=prompt_swap_require_boundary,
+        rng=swap_rng if swap_rng is not None else rng,
+    )
+    chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
+    num_chunks = len(chunk_specs)
+
+    pw_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    pw_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    pw_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+    pw_chunk_mults: list[list[float]] = [[] for _ in range(num_chunks)]
+    if content_loss_mode == "pair_weighted_ce" and plan.informative_pairs > 0:
+        endpoint_counts = Counter(zip(plan.rows[::2], plan.cols[::2], plan.toks[::2]))
+        for (r, col, tok), mult in endpoint_counts.items():
+            c = r // micro_batch_size
+            pw_chunk_rows[c].append(r - chunk_specs[c].r_start)
+            pw_chunk_cols[c].append(col)
+            pw_chunk_toks[c].append(tok)
+            pw_chunk_mults[c].append(float(mult))
+
+    unm_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    unm_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    unm_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+    unmatched_count_check = 0
+    if unmatched_ce_weight > 0.0 and plan.positions > 0:
+        covered_set = plan.covered_position_set()
+        for r, col, tok in zip(plan.eligible_rows, plan.eligible_cols, plan.eligible_targets):
+            if (r, col) not in covered_set:
+                c = r // micro_batch_size
+                unm_chunk_rows[c].append(r - chunk_specs[c].r_start)
+                unm_chunk_cols[c].append(col)
+                unm_chunk_toks[c].append(tok)
+                unmatched_count_check += 1
+
+    active_swap_rows = {row for pair in swap_plan.pairs for row in pair}
+
+    gathered_chunks: list[torch.Tensor] = []
+    pw_ce_sum_total: torch.Tensor | None = None
+    unm_ce_sum_total: torch.Tensor | None = None
+    stop_sum_total: torch.Tensor | None = None
+    stop_count_total = 0
+    zero_anchor: torch.Tensor | None = None
+    pos_ell: dict[int, torch.Tensor] = {}
+
+    # Pass 1: Positive forward pass (shared by Matched, Stop, Unmatched CE, and Prompt-Swap positive terms)
+    for c_idx, spec in enumerate(chunk_specs):
+        rs, re = spec.r_start, spec.r_end
+        mb_mask_cpu = attention_mask[rs:re]
+        active_lens = mb_mask_cpu.sum(dim=1)
+        max_len = max(2, int(active_lens.max().item()))
+        if spec.cols:
+            max_len = max(max_len, max(spec.cols) + 2)
+        if pw_chunk_cols[c_idx]:
+            max_len = max(max_len, max(pw_chunk_cols[c_idx]) + 2)
+        if unm_chunk_cols[c_idx]:
+            max_len = max(max_len, max(unm_chunk_cols[c_idx]) + 2)
+        max_len = min(max_len, input_ids.size(1))
+
+        mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
+        mb_mask = mb_mask_cpu[:, :max_len].to(device, non_blocking=True)
+        mb_lbl = labels[rs:re, :max_len].to(device, non_blocking=True)
+
+        mb_logits = forward_fn(mb_ids, mb_mask)
+        if zero_anchor is None:
+            zero_anchor = mb_logits[0, 0, 0].float() * 0.0
+
+        if content_loss_mode == "matched":
+            if spec.local_rows:
+                lr_t = torch.tensor(spec.local_rows, device=mb_logits.device, dtype=torch.long)
+                c_t = torch.tensor(spec.cols, device=mb_logits.device, dtype=torch.long)
+                v_t = torch.tensor(spec.toks, device=mb_logits.device, dtype=torch.long)
+                gathered_chunks.append(mb_logits[lr_t, c_t, v_t].float())
+        else:
+            if pw_chunk_rows[c_idx]:
+                lr_t = torch.tensor(pw_chunk_rows[c_idx], device=mb_logits.device, dtype=torch.long)
+                c_t = torch.tensor(pw_chunk_cols[c_idx], device=mb_logits.device, dtype=torch.long)
+                v_t = torch.tensor(pw_chunk_toks[c_idx], device=mb_logits.device, dtype=torch.long)
+                w_t = torch.tensor(pw_chunk_mults[c_idx], device=mb_logits.device, dtype=torch.float32)
+                pos_ce = conditional_non_eos_ce(mb_logits[lr_t, c_t, :], v_t, eos_id)
+                mb_pw_sum = (pos_ce * w_t).sum()
+                pw_ce_sum_total = mb_pw_sum if pw_ce_sum_total is None else (pw_ce_sum_total + mb_pw_sum)
+
+        if unmatched_ce_weight > 0.0 and unm_chunk_rows[c_idx]:
+            lr_t = torch.tensor(unm_chunk_rows[c_idx], device=mb_logits.device, dtype=torch.long)
+            c_t = torch.tensor(unm_chunk_cols[c_idx], device=mb_logits.device, dtype=torch.long)
+            v_t = torch.tensor(unm_chunk_toks[c_idx], device=mb_logits.device, dtype=torch.long)
+            mb_unm_sum = conditional_non_eos_ce(mb_logits[lr_t, c_t, :], v_t, eos_id).sum()
+            unm_ce_sum_total = mb_unm_sum if unm_ce_sum_total is None else (unm_ce_sum_total + mb_unm_sum)
+
+        if stop_weight != 0.0:
+            mb_stop_sum, mb_stop_n = binary_stopping_loss_sum(mb_logits, mb_lbl, eos_id)
+            stop_sum_total = mb_stop_sum if stop_sum_total is None else (stop_sum_total + mb_stop_sum)
+            stop_count_total += mb_stop_n
+
+        # Reuse positive forward logits to compute mean response log-prob for Prompt-Swap pairs.
+        for local_r, global_r in enumerate(range(rs, re)):
+            if global_r in active_swap_rows:
+                p_len = len(swap_plan.prompt_ids[global_r])
+                r_ids = swap_plan.resp_ids[global_r]
+                pos_logits = mb_logits[local_r, p_len - 1 : p_len - 1 + len(r_ids), :].float()
+                tgt_t = torch.tensor(r_ids, device=mb_logits.device, dtype=torch.long)
+                pos_ell[global_r] = -F.cross_entropy(pos_logits, tgt_t, reduction="mean")
+
+        del mb_logits
+
+    assert zero_anchor is not None
+    if content_loss_mode == "matched":
+        if gathered_chunks:
+            cat_scores = torch.cat(gathered_chunks, dim=0)
+            perm_t = torch.tensor(inv_perm, device=cat_scores.device, dtype=torch.long)
+            ordered_scores = cat_scores[perm_t]
+        else:
+            ordered_scores = None
+        loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
+    else:
+        if plan.informative_pairs == 0 or pw_ce_sum_total is None:
+            const = LOG2 if plan.total_pairs > 0 else 0.0
+            loss_matched = zero_anchor * 0.0 + const
+        else:
+            equal_term = (plan.total_pairs - plan.informative_pairs) * LOG2
+            loss_matched = (0.5 * pw_ce_sum_total + equal_term) / float(plan.total_pairs)
+
+    if unmatched_ce_weight > 0.0 and unm_ce_sum_total is not None and plan.positions > 0:
+        loss_unmatched_ce = unm_ce_sum_total / float(plan.positions)
+    else:
+        loss_unmatched_ce = zero_anchor * 0.0
+
+    if stop_weight != 0.0 and stop_sum_total is not None and stop_count_total > 0:
+        loss_stop = stop_sum_total / float(stop_count_total)
+    else:
+        loss_stop = zero_anchor * 0.0
+
+    base_loss = (
+        loss_matched
+        + float(unmatched_ce_weight) * loss_unmatched_ce
+        + float(stop_weight) * loss_stop
+    )
+
+    # Pass 2: Swapped pairs (q_j, r_i) and (q_i, r_j), one pair at a time, immediate backward on swapped graph.
+    num_swap_pairs = len(swap_plan.pairs)
+    swap_loss_vals: list[float] = []
+    d_vals: list[float] = []
+    sig_vals: list[float] = []
+    pos_nlls: list[float] = []
+    neg_nlls: list[float] = []
+    pos_swap_surrogate = zero_anchor * 0.0
+
+    if num_swap_pairs > 0:
+        beta_f = float(prompt_swap_beta)
+        scale = float(prompt_swap_weight) / float(num_swap_pairs)
+        for i, j in swap_plan.pairs:
+            q_i, r_i = swap_plan.prompt_ids[i], swap_plan.resp_ids[i]
+            q_j, r_j = swap_plan.prompt_ids[j], swap_plan.resp_ids[j]
+
+            l_ji, l_ij = _eval_seq_mean_logprobs_chunked(
+                forward_fn,
+                [q_j, q_i],
+                [r_i, r_j],
+                pad_id,
+                micro_batch_size,
+                device,
+            )
+            l_ii_val = float(pos_ell[i].detach().item())
+            l_jj_val = float(pos_ell[j].detach().item())
+            l_ji_val = float(l_ji.detach().item())
+            l_ij_val = float(l_ij.detach().item())
+
+            d_val = (l_ii_val - l_ji_val) + (l_jj_val - l_ij_val)
+            d_t = torch.tensor(d_val, dtype=torch.float64)
+            loss_val = float(F.softplus(-beta_f * d_t).item())
+            sig_val = float(torch.sigmoid(-beta_f * d_t).item())
+
+            swap_loss_vals.append(loss_val)
+            d_vals.append(d_val)
+            sig_vals.append(sig_val)
+            pos_nlls.extend((-l_ii_val, -l_jj_val))
+            neg_nlls.extend((-l_ji_val, -l_ij_val))
+
+            # Exact chain-rule coefficient w_ij = scale * beta * sigmoid(-beta * D_ij)
+            w_ij = scale * beta_f * sig_val
+            # Backward on swapped sequences immediately and release their activation graph.
+            (w_ij * (l_ji + l_ij)).backward()
+            # Accumulate exact negative gradient weight on positive terms (differentiated in Pass 1 backward).
+            pos_swap_surrogate = pos_swap_surrogate - w_ij * (pos_ell[i] + pos_ell[j])
+
+    (base_loss + pos_swap_surrogate).backward()
+
+    swap_loss_mean = sum(swap_loss_vals) / len(swap_loss_vals) if swap_loss_vals else 0.0
+    base_loss_val = float(base_loss.detach().item())
+    total_loss_val = base_loss_val + float(prompt_swap_weight) * swap_loss_mean
+
+    stats = plan.stats_dict()
+    stats["stop_positions"] = stop_count_total
+    stats["content_loss_mode"] = content_loss_mode
+    stats["loss_unmatched_ce"] = float(loss_unmatched_ce.detach().item())
+    stats["swap_pairs"] = num_swap_pairs
+    stats["swap_skipped_examples"] = swap_plan.skipped_examples
+    stats["swap_total_examples"] = swap_plan.total_examples
+    stats["swap_mean_D"] = sum(d_vals) / len(d_vals) if d_vals else 0.0
+    stats["swap_mean_sigma_neg_D"] = sum(sig_vals) / len(sig_vals) if sig_vals else 0.0
+    stats["swap_mean_pos_nll"] = sum(pos_nlls) / len(pos_nlls) if pos_nlls else 0.0
+    stats["swap_mean_neg_nll"] = sum(neg_nlls) / len(neg_nlls) if neg_nlls else 0.0
+    stats["loss_prompt_swap"] = swap_loss_mean
+    if unmatched_ce_weight > 0.0:
+        assert unmatched_count_check == stats["unmatched_positions"]
+
+    return (
+        total_loss_val,
+        float(loss_matched.detach().item()),
+        float(loss_stop.detach().item()),
+        swap_loss_mean,
+        stats,
+    )
+
+
 def _self_test() -> None:
     """Comprehensive CPU checks for watermark invariance and micro-batch equivalence."""
     torch.manual_seed(7)
@@ -832,10 +1445,104 @@ def _self_test() -> None:
         assert abs(unm_st4["loss_unmatched_ce"] - ref_unm_loss) < 1e-6
         assert abs(float(unm_tot4.item()) - (float(lm4.item()) + ref_unm_loss + float(ls4.item()))) < 1e-6
 
+    # 8. Prompt-Swap tests:
+    #    8a. L=1 exact equivalence to logit cross-difference & exact zero additive-bias gradient (gb == 0).
+    ps_bias = torch.randn(11, 11, dtype=torch.float64, requires_grad=True)
+
+    def fwd_ps_plain(ids_c: torch.Tensor, mask_c: torch.Tensor) -> torch.Tensor:
+        h = embed(ids_c) * mask_c.unsqueeze(-1).to(torch.float64)
+        csum = torch.cumsum(h, dim=1)
+        denom = torch.arange(1, h.size(1) + 1, dtype=torch.float64, device=h.device).view(1, -1, 1)
+        return head(csum / denom)
+
+    def fwd_ps_biased(ids_c: torch.Tensor, mask_c: torch.Tensor) -> torch.Tensor:
+        return fwd_ps_plain(ids_c, mask_c) + ps_bias[ids_c]
+
+    ps_l1_plain, ps_st1 = forward_prompt_swap_loss(
+        fwd_ps_plain, inp, mask, lbl, pad_id=9, micro_batch_size=2, max_resp_len=1, beta=1.0, rng=random.Random(321)
+    )
+    ps_l1_bias, _ = forward_prompt_swap_loss(
+        fwd_ps_biased, inp, mask, lbl, pad_id=9, micro_batch_size=2, max_resp_len=1, beta=1.0, rng=random.Random(321)
+    )
+    assert ps_st1["swap_pairs"] == 2 and ps_st1["swap_skipped_examples"] == 0
+    gb_ps_l1 = torch.autograd.grad(ps_l1_bias, ps_bias)[0]
+    torch.testing.assert_close(ps_l1_plain, ps_l1_bias, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(gb_ps_l1, torch.zeros_like(gb_ps_l1), rtol=1e-6, atol=1e-6)
+
+    #    8b. Boundary mismatch skips mismatched prompt cleanly (row 3 ends with token 7 instead of 8).
+    inp_mis = inp.clone()
+    inp_mis[3, 1] = 7
+    ps_plan_mis = build_prompt_swap_plan(inp_mis, mask, lbl, max_resp_len=0, require_boundary_match=True, rng=random.Random(11))
+    assert len(ps_plan_mis.pairs) == 1 and ps_plan_mis.skipped_examples == 2
+    for pa, pb in ps_plan_mis.pairs:
+        assert ps_plan_mis.boundary_tokens[pa] == ps_plan_mis.boundary_tokens[pb] == 8
+
+    #    8c. Exact gradient equivalence: naive combined (matched+stop + lam*swap).backward()
+    #        vs 2x-forward low-VRAM forward_and_backward_matched_stop_and_prompt_swap (mB=4, 2, 1)
+    #        for both full response (max_resp_len=0) and truncated response (max_resp_len=2).
+    for ps_max_len in (0, 2):
+        # Naive reference
+        embed.zero_grad(set_to_none=True)
+        head.zero_grad(set_to_none=True)
+        ref_base, ref_lm, ref_ls, _ = forward_chunked_matched_and_stop_loss(
+            fwd_ps_plain, inp, mask, lbl, 9,
+            micro_batch_size=4, stop_weight=1.0, num_partners=2, include_first_token=True, rng=random.Random(777),
+        )
+        ref_swap, ref_sw_st = forward_prompt_swap_loss(
+            fwd_ps_plain, inp, mask, lbl, pad_id=9,
+            micro_batch_size=4, max_resp_len=ps_max_len, beta=1.3, rng=random.Random(888),
+        )
+        ref_tot = ref_base + 0.7 * ref_swap
+        ref_tot.backward()
+        ref_grads = [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+
+        for mb_sz in (4, 2, 1):
+            embed.zero_grad(set_to_none=True)
+            head.zero_grad(set_to_none=True)
+            tot_v, lm_v, ls_v, sw_v, st_comb = forward_and_backward_matched_stop_and_prompt_swap(
+                fwd_ps_plain, inp, mask, lbl, eos_id=9, pad_id=9,
+                micro_batch_size=mb_sz, stop_weight=1.0, num_partners=2, include_first_token=True,
+                prompt_swap_weight=0.7, prompt_swap_max_len=ps_max_len, prompt_swap_beta=1.3,
+                rng=random.Random(777), swap_rng=random.Random(888),
+            )
+            got_grads = [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+            assert abs(tot_v - float(ref_tot.item())) < 1e-6
+            assert abs(lm_v - float(ref_lm.item())) < 1e-6
+            assert abs(ls_v - float(ref_ls.item())) < 1e-6
+            assert abs(sw_v - float(ref_swap.item())) < 1e-6
+            assert st_comb["swap_pairs"] == ref_sw_st["swap_pairs"]
+            for gr, gg in zip(ref_grads, got_grads):
+                torch.testing.assert_close(gr, gg, rtol=1e-5, atol=1e-6)
+
+    #    8d. Standalone only_prompt_swap=True (accumulate_backward) matches naive swap backward.
+    embed.zero_grad(set_to_none=True)
+    head.zero_grad(set_to_none=True)
+    ref_only_sw, _ = forward_prompt_swap_loss(
+        fwd_ps_plain, inp, mask, lbl, pad_id=9, micro_batch_size=4, max_resp_len=0, beta=1.0, rng=random.Random(555)
+    )
+    (1.2 * ref_only_sw).backward()
+    ref_only_grads = [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+
+    embed.zero_grad(set_to_none=True)
+    head.zero_grad(set_to_none=True)
+    tot_only, _, _, sw_only, st_only = forward_and_backward_matched_stop_and_prompt_swap(
+        fwd_ps_plain, inp, mask, lbl, eos_id=9, pad_id=9,
+        micro_batch_size=2, prompt_swap_weight=1.2, prompt_swap_max_len=0, prompt_swap_beta=1.0,
+        only_prompt_swap=True, swap_rng=random.Random(555),
+    )
+    got_only_grads = [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+    assert abs(sw_only - float(ref_only_sw.item())) < 1e-6
+    assert abs(tot_only - 1.2 * float(ref_only_sw.item())) < 1e-6
+    assert st_only["swap_pairs"] == 2
+    for gr, gg in zip(ref_only_grads, got_only_grads):
+        torch.testing.assert_close(gr, gg, rtol=1e-5, atol=1e-6)
+
     print(
         "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0), "
         "prompt-boundary first-token matching, stopping hazard loss, "
         "chain-rule non-EOS CE identity, Pair-Weighted Masked SFT, M1+Unmatched CE, "
+        "Prompt-Swap (L=1 exact gb==0, boundary skip, 2x-forward exact grad equivalence mB=4/2/1, "
+        "and standalone only_prompt_swap), "
         "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1), "
         "and PrefixBatchSampler (Module 2) permutation & rare-prefix grouping."
     )

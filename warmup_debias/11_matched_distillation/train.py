@@ -93,6 +93,34 @@ def main() -> None:
         default=0.0,
         help="Weight on (1/N)*sum_{t in U} CE_non_eos(t) over uncovered content positions U (default 0.0)",
     )
+    parser.add_argument(
+        "--prompt-swap-weight",
+        type=float,
+        default=0.0,
+        help="Weight lambda on length-normalized Prompt-Swap contrastive loss (default 0.0 = disabled)",
+    )
+    parser.add_argument(
+        "--prompt-swap-max-len",
+        type=int,
+        default=0,
+        help="Max response tokens L used in Prompt-Swap (0 = full response incl. EOS; e.g. 32 for prefix)",
+    )
+    parser.add_argument(
+        "--prompt-swap-beta",
+        type=float,
+        default=1.0,
+        help="Scale factor beta inside softplus(-beta * D_ij) for Prompt-Swap (default 1.0)",
+    )
+    parser.add_argument(
+        "--only-prompt-swap",
+        action="store_true",
+        help="Train with standalone Prompt-Swap only (disables Matched Loss and Stop Loss)",
+    )
+    parser.add_argument(
+        "--no-prompt-swap-boundary-match",
+        action="store_true",
+        help="Disable final-prompt-token boundary matching when pairing examples for Prompt-Swap",
+    )
     args = parser.parse_args()
 
     if args.batch_size < 2:
@@ -105,9 +133,18 @@ def main() -> None:
         parser.error("--unmatched-ce-weight must be >= 0.0.")
     if args.content_loss_mode == "pair_weighted_ce" and args.unmatched_ce_weight != 0.0:
         parser.error("--unmatched-ce-weight cannot be nonzero when --content-loss-mode=pair_weighted_ce.")
+    if args.prompt_swap_weight < 0.0:
+        parser.error("--prompt-swap-weight must be >= 0.0.")
+    if args.prompt_swap_max_len < 0:
+        parser.error("--prompt-swap-max-len must be >= 0.")
+    if args.prompt_swap_beta <= 0.0:
+        parser.error("--prompt-swap-beta must be > 0.0.")
+    if args.only_prompt_swap and args.prompt_swap_weight <= 0.0:
+        parser.error("--only-prompt-swap requires --prompt-swap-weight > 0.0.")
 
     set_seed(args.seed)
     pair_rng = random.Random(int(args.seed) + 10_007)
+    swap_rng = random.Random(int(args.seed) + 20_011)
     dl_gen = torch.Generator()
     dl_gen.manual_seed(int(args.seed))
 
@@ -118,6 +155,7 @@ def main() -> None:
     if tokenizer.eos_token_id is None:
         raise ValueError(f"Tokenizer from {model_path} has no eos_token_id")
     eos_id = int(tokenizer.eos_token_id)
+    pad_id = int(tokenizer.pad_token_id) if tokenizer.pad_token_id is not None else eos_id
 
     ds = WarmupSFTDataset(
         args.train_file,
@@ -153,12 +191,17 @@ def main() -> None:
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
+    ps_require_boundary = not args.no_prompt_swap_boundary_match
+    ps_enabled = args.prompt_swap_weight > 0.0
     print(
         f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
         f"micro_bsz={args.micro_batch_size}, total_steps={total_steps}, lr={args.lr}, "
         f"content_loss_mode={args.content_loss_mode}, unmatched_ce_weight={args.unmatched_ce_weight}, "
         f"stop_weight={args.stop_weight}, num_partners={args.num_partners}, "
-        f"include_first_token={include_first}, random_control={args.random_control}, eos_id={eos_id}",
+        f"include_first_token={include_first}, random_control={args.random_control}, "
+        f"prompt_swap_weight={args.prompt_swap_weight}, prompt_swap_max_len={args.prompt_swap_max_len}, "
+        f"prompt_swap_beta={args.prompt_swap_beta}, only_prompt_swap={args.only_prompt_swap}, "
+        f"ps_boundary_match={ps_require_boundary}, eos_id={eos_id}",
         flush=True,
     )
 
@@ -178,12 +221,23 @@ def main() -> None:
     cum_sampled = 0
     cum_total_pairs = 0
     cum_informative = 0
+    cum_swap_pairs = 0
+    cum_swap_skipped = 0
+    cum_swap_total_ex = 0
+    cum_swap_D_sum = 0.0
+    cum_swap_sig_sum = 0.0
+    cum_swap_pos_nll_sum = 0.0
+    cum_swap_neg_nll_sum = 0.0
+    cum_swap_steps = 0
     cum_gnorm_sum = 0.0
     cum_clipped_steps = 0
     win_loss = 0.0
     win_mloss = 0.0
     win_uloss = 0.0
     win_sloss = 0.0
+    win_swloss = 0.0
+    win_sw_D = 0.0
+    win_sw_sig = 0.0
     win_gnorm = 0.0
     win_clipped = 0
     win_count = 0
@@ -194,24 +248,31 @@ def main() -> None:
             c_mask = batch["cond_attention_mask"]
             c_lbl = batch["cond_labels"]
 
-            total_loss, loss_matched, loss_stop, stats = loss_mod.forward_chunked_matched_and_stop_loss(
-                forward_fn,
-                c_ids,
-                c_mask,
-                c_lbl,
-                eos_id,
-                micro_batch_size=args.micro_batch_size,
-                stop_weight=args.stop_weight,
-                num_partners=args.num_partners,
-                include_first_token=include_first,
-                random_control=args.random_control,
-                content_loss_mode=args.content_loss_mode,
-                unmatched_ce_weight=args.unmatched_ce_weight,
-                rng=pair_rng,
-                device=device,
+            total_loss_val, loss_matched_val, loss_stop_val, loss_swap_val, stats = (
+                loss_mod.forward_and_backward_matched_stop_and_prompt_swap(
+                    forward_fn,
+                    c_ids,
+                    c_mask,
+                    c_lbl,
+                    eos_id,
+                    pad_id,
+                    micro_batch_size=args.micro_batch_size,
+                    stop_weight=args.stop_weight,
+                    num_partners=args.num_partners,
+                    include_first_token=include_first,
+                    random_control=args.random_control,
+                    content_loss_mode=args.content_loss_mode,
+                    unmatched_ce_weight=args.unmatched_ce_weight,
+                    prompt_swap_weight=args.prompt_swap_weight,
+                    prompt_swap_max_len=args.prompt_swap_max_len,
+                    prompt_swap_beta=args.prompt_swap_beta,
+                    prompt_swap_require_boundary=ps_require_boundary,
+                    only_prompt_swap=args.only_prompt_swap,
+                    rng=pair_rng,
+                    swap_rng=swap_rng,
+                    device=device,
+                )
             )
-
-            total_loss.backward()
 
             lr_now = build_cosine_lr(
                 global_step,
@@ -234,12 +295,25 @@ def main() -> None:
             cum_sampled += stats["sampled"]
             cum_total_pairs += stats["total_pairs"]
             cum_informative += stats["informative"]
+            if ps_enabled:
+                cum_swap_pairs += stats["swap_pairs"]
+                cum_swap_skipped += stats["swap_skipped_examples"]
+                cum_swap_total_ex += stats["swap_total_examples"]
+                if stats["swap_pairs"] > 0:
+                    cum_swap_D_sum += stats["swap_mean_D"]
+                    cum_swap_sig_sum += stats["swap_mean_sigma_neg_D"]
+                    cum_swap_pos_nll_sum += stats["swap_mean_pos_nll"]
+                    cum_swap_neg_nll_sum += stats["swap_mean_neg_nll"]
+                    cum_swap_steps += 1
             cum_gnorm_sum += grad_norm
             cum_clipped_steps += clipped
-            win_loss += float(total_loss.item())
-            win_mloss += float(loss_matched.item())
+            win_loss += total_loss_val
+            win_mloss += loss_matched_val
             win_uloss += float(stats["loss_unmatched_ce"])
-            win_sloss += float(loss_stop.item())
+            win_sloss += loss_stop_val
+            win_swloss += loss_swap_val
+            win_sw_D += float(stats["swap_mean_D"])
+            win_sw_sig += float(stats["swap_mean_sigma_neg_D"])
             win_gnorm += grad_norm
             win_clipped += clipped
             win_count += 1
@@ -249,10 +323,17 @@ def main() -> None:
                 inf_pct = (stats["informative"] / max(1, stats["total_pairs"])) * 100.0
                 clip_pct = (win_clipped / max(1, win_count)) * 100.0
                 unm_str = f", unm_ce={win_uloss / win_count:.4f}" if args.unmatched_ce_weight > 0.0 else ""
+                sw_str = (
+                    f", swap={win_swloss / win_count:.4f} "
+                    f"[D={win_sw_D / win_count:+.2f}, sig={win_sw_sig / win_count:.3f}]"
+                    if ps_enabled
+                    else ""
+                )
+                mode_str = "only_prompt_swap" if args.only_prompt_swap else args.content_loss_mode
                 print(
                     f"  step {global_step}/{total_steps} | "
                     f"loss={win_loss / win_count:.4f} "
-                    f"({args.content_loss_mode}={win_mloss / win_count:.4f}{unm_str}, stop={win_sloss / win_count:.4f}) | "
+                    f"({mode_str}={win_mloss / win_count:.4f}{unm_str}, stop={win_sloss / win_count:.4f}{sw_str}) | "
                     f"matched={match_pct:.1f}% (inf={inf_pct:.1f}%) | "
                     f"gnorm={win_gnorm / win_count:.3f} (clip={clip_pct:.0f}%) | "
                     f"lr={lr_now:.2e} | eta={format_eta(t0, global_step, total_steps)}",
@@ -262,6 +343,9 @@ def main() -> None:
                 win_mloss = 0.0
                 win_uloss = 0.0
                 win_sloss = 0.0
+                win_swloss = 0.0
+                win_sw_D = 0.0
+                win_sw_sig = 0.0
                 win_gnorm = 0.0
                 win_clipped = 0
                 win_count = 0
@@ -280,8 +364,13 @@ def main() -> None:
         args.output_dir,
         {
             "method": "11_matched_distillation",
-            "content_loss_mode": args.content_loss_mode,
+            "content_loss_mode": "only_prompt_swap" if args.only_prompt_swap else args.content_loss_mode,
             "unmatched_ce_weight": float(args.unmatched_ce_weight),
+            "prompt_swap_weight": float(args.prompt_swap_weight),
+            "prompt_swap_max_len": int(args.prompt_swap_max_len),
+            "prompt_swap_beta": float(args.prompt_swap_beta),
+            "only_prompt_swap": bool(args.only_prompt_swap),
+            "prompt_swap_boundary_match": bool(ps_require_boundary),
             "model_path": model_path,
             "train_file": args.train_file,
             "steps": global_step,
@@ -297,6 +386,12 @@ def main() -> None:
             "overall_total_pairs": cum_total_pairs,
             "overall_informative_pairs": cum_informative,
             "overall_informative_pair_ratio": round(overall_inf_among_pairs, 6),
+            "overall_swap_pairs": cum_swap_pairs,
+            "overall_swap_skip_rate": round(cum_swap_skipped / max(1, cum_swap_total_ex), 6) if ps_enabled else 0.0,
+            "overall_swap_mean_D": round(cum_swap_D_sum / max(1, cum_swap_steps), 6) if ps_enabled else 0.0,
+            "overall_swap_mean_sigma_neg_D": round(cum_swap_sig_sum / max(1, cum_swap_steps), 6) if ps_enabled else 0.0,
+            "overall_swap_mean_pos_nll": round(cum_swap_pos_nll_sum / max(1, cum_swap_steps), 6) if ps_enabled else 0.0,
+            "overall_swap_mean_neg_nll": round(cum_swap_neg_nll_sum / max(1, cum_swap_steps), 6) if ps_enabled else 0.0,
             "mean_grad_norm": round(cum_gnorm_sum / max(1, global_step), 6),
             "grad_clip_rate": round(cum_clipped_steps / max(1, global_step), 6),
             "args": vars(args),
