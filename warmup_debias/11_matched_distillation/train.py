@@ -69,7 +69,13 @@ def main() -> None:
         "--match-pool-size",
         type=int,
         default=0,
-        help="Regroup this many shuffled examples by shared predecessor tokens (0 keeps random batches)",
+        help="Regroup this many shuffled examples by shared predecessor n-grams (0 keeps random batches)",
+    )
+    parser.add_argument(
+        "--prefix-len",
+        type=int,
+        default=1,
+        help="Predecessor n-gram length for Matched Distillation pairing (default 1; set 2 or 3 for n>1 KGW)",
     )
     parser.add_argument(
         "--exclude-first-token",
@@ -129,6 +135,8 @@ def main() -> None:
         parser.error("--micro-batch-size must be >= 1.")
     if args.match_pool_size < 0 or args.match_pool_size % args.batch_size:
         parser.error("--match-pool-size must be zero or a positive multiple of --batch-size.")
+    if args.prefix_len < 1:
+        parser.error("--prefix-len must be >= 1.")
     if args.unmatched_ce_weight < 0.0:
         parser.error("--unmatched-ce-weight must be >= 0.0.")
     if args.content_loss_mode == "pair_weighted_ce" and args.unmatched_ce_weight != 0.0:
@@ -170,7 +178,7 @@ def main() -> None:
     include_first = not args.exclude_first_token
     if args.match_pool_size:
         batch_sampler = loss_mod.PrefixBatchSampler(
-            ds, args.batch_size, args.match_pool_size, dl_gen, eos_id, include_first
+            ds, args.batch_size, args.match_pool_size, dl_gen, eos_id, include_first, prefix_len=args.prefix_len
         )
     else:
         sampler = torch.utils.data.RandomSampler(ds, generator=dl_gen)
@@ -197,7 +205,7 @@ def main() -> None:
         f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
         f"micro_bsz={args.micro_batch_size}, total_steps={total_steps}, lr={args.lr}, "
         f"content_loss_mode={args.content_loss_mode}, unmatched_ce_weight={args.unmatched_ce_weight}, "
-        f"stop_weight={args.stop_weight}, num_partners={args.num_partners}, "
+        f"stop_weight={args.stop_weight}, num_partners={args.num_partners}, prefix_len={args.prefix_len}, "
         f"include_first_token={include_first}, random_control={args.random_control}, "
         f"prompt_swap_weight={args.prompt_swap_weight}, prompt_swap_max_len={args.prompt_swap_max_len}, "
         f"prompt_swap_beta={args.prompt_swap_beta}, only_prompt_swap={args.only_prompt_swap}, "
@@ -268,6 +276,7 @@ def main() -> None:
                     prompt_swap_beta=args.prompt_swap_beta,
                     prompt_swap_require_boundary=ps_require_boundary,
                     only_prompt_swap=args.only_prompt_swap,
+                    prefix_len=args.prefix_len,
                     rng=pair_rng,
                     swap_rng=swap_rng,
                     device=device,
@@ -364,6 +373,7 @@ def main() -> None:
         args.output_dir,
         {
             "method": "11_matched_distillation",
+            "prefix_len": int(args.prefix_len),
             "content_loss_mode": "only_prompt_swap" if args.only_prompt_swap else args.content_loss_mode,
             "unmatched_ce_weight": float(args.unmatched_ce_weight),
             "prompt_swap_weight": float(args.prompt_swap_weight),

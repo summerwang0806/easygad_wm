@@ -40,22 +40,32 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
     inside each batch, with the original cross-response matching rule.
     """
 
-    def __init__(self, dataset, batch_size, pool_size, generator, eos_id, include_first_token):
+    def __init__(self, dataset, batch_size, pool_size, generator, eos_id, include_first_token, prefix_len: int = 1):
         if pool_size < batch_size or pool_size % batch_size:
             raise ValueError("pool_size must be a positive multiple of batch_size")
+        if prefix_len < 1:
+            raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
         sampler = torch.utils.data.RandomSampler(dataset, generator=generator)
         super().__init__(sampler, batch_size, drop_last=True)
         self.pool_size = pool_size
+        self.prefix_len = int(prefix_len)
         self.prefixes = []
         counts = Counter()
         for example in dataset:
             start = len(example.cond_input_ids) - example.response_len
-            start = max(1, start) if include_first_token else start + 1
+            start = max(prefix_len, start) if include_first_token else start + prefix_len
             tokens = example.cond_input_ids
-            prefixes = {
-                tokens[t - 1] for t in range(start, len(tokens))
-                if tokens[t] != eos_id and tokens[t - 1] != eos_id
-            }
+            if prefix_len == 1:
+                prefixes = {
+                    tokens[t - 1] for t in range(start, len(tokens))
+                    if tokens[t] != eos_id and tokens[t - 1] != eos_id
+                }
+            else:
+                prefixes = {
+                    tuple(tokens[t - prefix_len : t])
+                    for t in range(start, len(tokens))
+                    if tokens[t] != eos_id and eos_id not in tokens[t - prefix_len : t]
+                }
             self.prefixes.append(prefixes)
             counts.update(prefixes)
         self.weights = {token: 1 / math.sqrt(count) for token, count in counts.items()}
@@ -135,15 +145,20 @@ def build_matched_pair_plan(
     num_partners: int = 1,
     include_first_token: bool = True,
     random_control: bool = False,
+    prefix_len: int = 1,
 ) -> MatchedPairPlan:
-    """Match cross-response positions sharing the same `prev` token on CPU.
+    """Match cross-response positions sharing the same n-gram predecessor window on CPU.
 
     Partner selection is performed strictly before reading successor tokens.
+    When `prefix_len == 1` (default), matches on the single predecessor token `prev`.
+    When `prefix_len >= 2`, matches on the exact n-gram tuple `(x[t-n+1], ..., x[t])`.
     """
     if labels.ndim != 2:
         raise ValueError(f"Expected 2D labels [B, T], got shape {tuple(labels.shape)}")
     if num_partners < 1:
         raise ValueError(f"num_partners must be >= 1, got {num_partners}")
+    if prefix_len < 1:
+        raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
     if include_first_token and input_ids is None:
         raise ValueError("input_ids [B, T] is required when include_first_token=True")
     if input_ids is not None and input_ids.shape != labels.shape:
@@ -157,24 +172,36 @@ def build_matched_pair_plan(
     y_cpu = labels.detach().cpu().tolist()
     x_cpu = input_ids.detach().cpu().tolist() if (include_first_token and input_ids is not None) else None
     m_cpu = attention_mask.detach().cpu().tolist() if attention_mask is not None else None
+    prev_src = x_cpu if x_cpu is not None else y_cpu
 
-    groups: dict[int, dict[int, list[tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
+    groups: dict[Any, dict[int, list[tuple[int, int]]]] = defaultdict(lambda: defaultdict(list))
     eligible_rows: list[int] = []
     eligible_cols: list[int] = []
     eligible_targets: list[int] = []
     n_positions = 0
     for row, y_seq in enumerate(y_cpu):
         seq_len = len(y_seq)
-        for t in range(seq_len - 1):
+        src_row = prev_src[row]
+        mask_row = m_cpu[row] if m_cpu is not None else None
+        for t in range(prefix_len - 1, seq_len - 1):
             target = y_seq[t + 1]
             if target == -100 or target == eos_id:
                 continue
-            if m_cpu is not None and m_cpu[row][t] == 0:
-                continue
-            prev = x_cpu[row][t] if x_cpu is not None else y_seq[t]
-            if prev == -100 or prev == eos_id:
-                continue
-            groups[prev][row].append((row, t))
+            if prefix_len == 1:
+                if mask_row is not None and mask_row[t] == 0:
+                    continue
+                prev_key: Any = src_row[t]
+                if prev_key == -100 or prev_key == eos_id:
+                    continue
+            else:
+                w_start = t - prefix_len + 1
+                if mask_row is not None and any(mask_row[k] == 0 for k in range(w_start, t + 1)):
+                    continue
+                win = src_row[w_start : t + 1]
+                if any(tok == -100 or tok == eos_id for tok in win):
+                    continue
+                prev_key = tuple(win)
+            groups[prev_key][row].append((row, t))
             eligible_rows.append(row)
             eligible_cols.append(t)
             eligible_targets.append(target)
@@ -207,9 +234,13 @@ def build_matched_pair_plan(
     e_cols: list[int] = []
     e_toks: list[int] = []
     mismatched = 0
-    prev_src = x_cpu if x_cpu is not None else y_cpu
     for (i, t), (j, s) in zip(left, right):
-        mismatched += int(prev_src[i][t] != prev_src[j][s])
+        if prefix_len == 1:
+            mismatched += int(prev_src[i][t] != prev_src[j][s])
+        else:
+            mismatched += int(
+                prev_src[i][t - prefix_len + 1 : t + 1] != prev_src[j][s - prefix_len + 1 : s + 1]
+            )
         a, b = y_cpu[i][t + 1], y_cpu[j][s + 1]
         if a != b:
             e_rows.extend((i, i, j, j))
@@ -257,6 +288,7 @@ def matched_loss(
     num_partners: int = 1,
     include_first_token: bool = False,
     random_control: bool = False,
+    prefix_len: int = 1,
 ) -> tuple[torch.Tensor, dict[str, int]]:
     """Single-tensor `[B, T, V]` interface compatible with `icml2027/matched_distillation.py`."""
     if logits.ndim != 3 or labels.shape != logits.shape[:2]:
@@ -270,6 +302,7 @@ def matched_loss(
         num_partners=num_partners,
         include_first_token=include_first_token,
         random_control=random_control,
+        prefix_len=prefix_len,
     )
     if plan.informative_pairs == 0:
         loss = compute_matched_loss_from_scores(None, plan, logits[0, 0, 0].float())
@@ -397,6 +430,7 @@ def forward_chunked_matched_and_stop_loss(
     random_control: bool = False,
     content_loss_mode: str = "matched",
     unmatched_ce_weight: float = 0.0,
+    prefix_len: int = 1,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
@@ -433,6 +467,7 @@ def forward_chunked_matched_and_stop_loss(
         num_partners=num_partners,
         include_first_token=include_first_token,
         random_control=random_control,
+        prefix_len=prefix_len,
     )
     chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
     num_chunks = len(chunk_specs)
@@ -854,6 +889,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     prompt_swap_beta: float = 1.0,
     prompt_swap_require_boundary: bool = True,
     only_prompt_swap: bool = False,
+    prefix_len: int = 1,
     rng: Any = None,
     swap_rng: Any = None,
     device: str | torch.device = "cpu",
@@ -919,6 +955,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             random_control=random_control,
             content_loss_mode=content_loss_mode,
             unmatched_ce_weight=unmatched_ce_weight,
+            prefix_len=prefix_len,
             rng=rng,
             device=device,
         )
@@ -961,6 +998,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
         num_partners=num_partners,
         include_first_token=include_first_token,
         random_control=random_control,
+        prefix_len=prefix_len,
     )
     swap_plan = build_prompt_swap_plan(
         input_ids,
@@ -1537,14 +1575,103 @@ def _self_test() -> None:
     for gr, gg in zip(ref_only_grads, got_only_grads):
         torch.testing.assert_close(gr, gg, rtol=1e-5, atol=1e-6)
 
+    # 9. Higher-order n-gram prefix matching (n=2 and n=3):
+    #    9a. Exact zero gradient for arbitrary 2-gram additive bias when prefix_len=2,
+    #        and nonzero leak when mismatched prefix_len=1 is used on 2-gram bias.
+    inp_n = torch.tensor(
+        [
+            [5, 8, 2, 3, 4, 2, 3, 6, 9],
+            [5, 8, 5, 2, 3, 7, 8, 9, 9],
+            [1, 8, 2, 3, 8, 5, 9, 9, 9],
+            [6, 8, 2, 3, 1, 2, 3, 5, 9],
+        ]
+    )
+    mask_n = torch.tensor(
+        [
+            [1, 1, 1, 1, 1, 1, 1, 1, 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 0],
+            [1, 1, 1, 1, 1, 1, 1, 0, 0],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1],
+        ]
+    )
+    lbl_n = torch.tensor(
+        [
+            [-100, -100, 2, 3, 4, 2, 3, 6, 9],
+            [-100, -100, 5, 2, 3, 7, 8, 9, -100],
+            [-100, -100, 2, 3, 8, 5, 9, -100, -100],
+            [-100, -100, 2, 3, 1, 2, 3, 5, 9],
+        ]
+    )
+    logits_n = torch.randn(4, 9, 11, dtype=torch.float64, requires_grad=True)
+    bias_2g = torch.randn(11, 11, 11, dtype=torch.float64, requires_grad=True)
+    # Build 2-gram bias tensor at every position t >= 1: bias_2g[inp_n[:, t-1], inp_n[:, t], :]
+    prev0 = torch.cat([torch.zeros_like(inp_n[:, :1]), inp_n[:, :-1]], dim=1)
+    shifted_2g = logits_n + bias_2g[prev0, inp_n]
+
+    l_n2_plain, st_n2 = matched_loss(
+        logits_n, lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+        rng=random.Random(42), include_first_token=True, prefix_len=2,
+    )
+    l_n2_shift, _ = matched_loss(
+        shifted_2g, lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+        rng=random.Random(42), include_first_token=True, prefix_len=2,
+    )
+    assert st_n2["informative"] > 0 and st_n2["different_prefix"] == 0
+    gx_n2, gb_n2 = torch.autograd.grad(l_n2_shift, (logits_n, bias_2g))
+    torch.testing.assert_close(l_n2_plain, l_n2_shift)
+    torch.testing.assert_close(gx_n2, torch.autograd.grad(l_n2_plain, logits_n)[0])
+    torch.testing.assert_close(gb_n2, torch.zeros_like(gb_n2))
+
+    # Mismatched prefix_len=1 on 2-gram watermark MUST leak bias gradient (gb != 0)
+    l_n1_on_2g, _ = matched_loss(
+        logits_n + bias_2g[prev0, inp_n], lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+        rng=random.Random(42), include_first_token=True, prefix_len=1,
+    )
+    gb_n1_on_2g = torch.autograd.grad(l_n1_on_2g, bias_2g)[0]
+    assert gb_n1_on_2g.norm().item() > 0.0, "Expected nonzero 2-gram bias leak when prefix_len=1"
+
+    #    9b. Exact zero gradient for arbitrary 3-gram additive bias when prefix_len=3
+    bias_3g = torch.randn(11, 11, 11, 11, dtype=torch.float64, requires_grad=True)
+    prev_m2 = torch.cat([torch.zeros_like(inp_n[:, :2]), inp_n[:, :-2]], dim=1)
+    shifted_3g = logits_n + bias_3g[prev_m2, prev0, inp_n]
+    l_n3_plain, st_n3 = matched_loss(
+        logits_n, lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+        rng=random.Random(42), include_first_token=True, prefix_len=3,
+    )
+    l_n3_shift, _ = matched_loss(
+        shifted_3g, lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+        rng=random.Random(42), include_first_token=True, prefix_len=3,
+    )
+    assert st_n3["informative"] > 0 and st_n3["different_prefix"] == 0
+    _, gb_n3 = torch.autograd.grad(l_n3_shift, (logits_n, bias_3g))
+    torch.testing.assert_close(l_n3_plain, l_n3_shift)
+    torch.testing.assert_close(gb_n3, torch.zeros_like(gb_n3))
+
+    #    9c. PrefixBatchSampler with prefix_len=2 groups shared rare bigrams
+    toy_ds_2g = [
+        SimpleNamespace(cond_input_ids=[8, 10 + (i % 4), 30 + (i % 4), 50 + i, 9], response_len=4)
+        for i in range(8)
+    ]
+    pbs_2g = PrefixBatchSampler(
+        toy_ds_2g, batch_size=2, pool_size=8, generator=torch.Generator().manual_seed(7),
+        eos_id=9, include_first_token=True, prefix_len=2,
+    )
+    batches_2g = list(pbs_2g)
+    assert sorted(idx for b in batches_2g for idx in b) == list(range(8))
+    shared_2g = sum(
+        1 for b in batches_2g
+        if tuple(toy_ds_2g[b[0]].cond_input_ids[1:3]) == tuple(toy_ds_2g[b[1]].cond_input_ids[1:3])
+    )
+    assert shared_2g == 4, f"Expected all 4 rare bigram pairs grouped, got {shared_2g}"
+
     print(
-        "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0), "
-        "prompt-boundary first-token matching, stopping hazard loss, "
+        "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0 for n=1,2,3), "
+        "n=1 mismatch leak on n=2 confirmed, prompt-boundary first-token matching, stopping hazard loss, "
         "chain-rule non-EOS CE identity, Pair-Weighted Masked SFT, M1+Unmatched CE, "
         "Prompt-Swap (L=1 exact gb==0, boundary skip, 2x-forward exact grad equivalence mB=4/2/1, "
         "and standalone only_prompt_swap), "
         "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1), "
-        "and PrefixBatchSampler (Module 2) permutation & rare-prefix grouping."
+        "and PrefixBatchSampler (n=1 & n=2) permutation & rare-prefix grouping."
     )
 
 

@@ -1,13 +1,18 @@
-"""Minimal canonical KGW (Kirchenbauer et al.) watermark for vLLM.
+"""Canonical KGW (Kirchenbauer et al.) watermark for vLLM (supports n >= 1 context windows).
 
-The implementation uses the ``simple_1`` seeding scheme: the previous token and
-a secret integer key seed a PRNG, a fraction ``gamma`` of the tokenizer
-vocabulary becomes the green list, and ``delta`` is added to those logits.
+For ``context_width == 1`` (default), uses the exact legacy ``simple_1`` seeding scheme:
+``(hash_key * previous_token_id) % (2**63 - 1)`` for bit-exact backwards compatibility.
+For ``context_width >= 2``, supports:
+  - ``seeding_scheme="concat"`` (default): full n-gram BLAKE2b-64 hash over
+    ``(hash_key, prev_{t-n+1}, ..., prev_t)`` (strictly depends on all n context tokens).
+  - ``seeding_scheme="minhash"``: hashes ``min(window)`` using ``simple_1``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
+import struct
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
 
@@ -19,6 +24,8 @@ class KGWConfig:
     gamma: float = 0.25
     delta: float = 2.0
     hash_key: int = 15_485_863
+    context_width: int = 1
+    seeding_scheme: str = "concat"
 
     def validate(self) -> None:
         if not 0.0 < self.gamma < 1.0:
@@ -27,14 +34,44 @@ class KGWConfig:
             raise ValueError(f"delta must be positive, got {self.delta}")
         if self.hash_key <= 0:
             raise ValueError("hash_key must be a positive integer")
+        if self.context_width < 1:
+            raise ValueError(f"context_width must be >= 1, got {self.context_width}")
+        if self.seeding_scheme not in ("concat", "minhash"):
+            raise ValueError(f"seeding_scheme must be 'concat' or 'minhash', got {self.seeding_scheme!r}")
+
+
+def kgw_context_seed(
+    context_window: tuple[int, ...] | list[int] | int,
+    hash_key: int,
+    seeding_scheme: str = "concat",
+) -> int:
+    """Deterministic 63-bit PRNG seed for an n-gram context window.
+
+    Preserves exact ``simple_1`` seed ``(hash_key * prev) % (2**63 - 1)`` when
+    ``len(context_window) == 1`` or ``seeding_scheme == 'minhash'``.
+    """
+    if isinstance(context_window, int):
+        return (int(hash_key) * int(context_window)) % (2**63 - 1)
+    n = len(context_window)
+    if n == 0:
+        raise ValueError("context_window must be non-empty")
+    if n == 1:
+        return (int(hash_key) * int(context_window[0])) % (2**63 - 1)
+    if seeding_scheme == "minhash":
+        return (int(hash_key) * int(min(context_window))) % (2**63 - 1)
+    # Full n-gram concat hash (order-sensitive, collision-free across all n tokens)
+    payload = struct.pack("<Q" + "q" * n, int(hash_key) & ((1 << 64) - 1), *(int(t) for t in context_window))
+    digest = hashlib.blake2b(payload, digest_size=8).digest()
+    val = int.from_bytes(digest, "little") & ((1 << 63) - 1)
+    return val if val > 0 else 1
 
 
 class KGWLogitsProcessor:
-    """vLLM-compatible KGW logits processor.
+    """vLLM-compatible KGW logits processor supporting context_width >= 1.
 
     The three-argument call signature is intentional: vLLM then supplies both
     prompt token IDs and already generated token IDs. This lets the first output
-    token use the final prompt token as its KGW context.
+    tokens use the trailing prompt tokens as their KGW context window.
     """
 
     def __init__(self, vocab_size: int, config: KGWConfig):
@@ -45,22 +82,40 @@ class KGWLogitsProcessor:
         self.gamma = float(config.gamma)
         self.delta = float(config.delta)
         self.hash_key = int(config.hash_key)
+        self.context_width = int(config.context_width)
+        self.seeding_scheme = str(config.seeding_scheme)
         self.greenlist_size = max(1, int(self.vocab_size * self.gamma))
 
+    def _seed(self, context_window: tuple[int, ...] | int) -> int:
+        return kgw_context_seed(context_window, self.hash_key, self.seeding_scheme)
 
-# 种子怎么来的
-    def _seed(self, previous_token_id: int) -> int:
-        # torch.Generator.manual_seed accepts signed 64-bit-compatible values.
-        return (self.hash_key * int(previous_token_id)) % (2**63 - 1)
-
-    def _greenlist(self, previous_token_id: int, device: torch.device) -> torch.Tensor:
+    def _greenlist(self, context_window: tuple[int, ...] | int, device: torch.device) -> torch.Tensor:
         generator = torch.Generator(device=device)
-        generator.manual_seed(self._seed(previous_token_id))
+        generator.manual_seed(self._seed(context_window))
         return torch.randperm(
             self.vocab_size,
             device=device,
             generator=generator,
         )[: self.greenlist_size]
+
+    def _extract_window(
+        self,
+        prompt_token_ids: list[int],
+        generated_token_ids: list[int],
+    ) -> tuple[int, ...] | int | None:
+        w = self.context_width
+        if w == 1:
+            if generated_token_ids:
+                return int(generated_token_ids[-1])
+            if prompt_token_ids:
+                return int(prompt_token_ids[-1])
+            return None
+        if len(generated_token_ids) >= w:
+            return tuple(int(t) for t in generated_token_ids[-w:])
+        need = w - len(generated_token_ids)
+        if len(prompt_token_ids) < need:
+            return None
+        return tuple(int(t) for t in prompt_token_ids[-need:]) + tuple(int(t) for t in generated_token_ids)
 
     def __call__(
         self,
@@ -68,10 +123,10 @@ class KGWLogitsProcessor:
         generated_token_ids: list[int],
         logits: torch.Tensor,
     ) -> torch.Tensor:
-        context = generated_token_ids if generated_token_ids else prompt_token_ids
-        if not context:
+        ctx = self._extract_window(prompt_token_ids, generated_token_ids)
+        if ctx is None:
             return logits
-        green_ids = self._greenlist(context[-1], logits.device)
+        green_ids = self._greenlist(ctx, logits.device)
         logits[green_ids] += self.delta
         return logits
 
@@ -86,7 +141,7 @@ def kgw_score(
     include_deduplicated: bool = False,
     greenlist_cache: OrderedDict | None = None,
 ) -> dict[str, float | int | None]:
-    """Return green-token count, fraction, and one-sided KGW z-score."""
+    """Return green-token count, fraction, and one-sided KGW z-score (supports n >= 1)."""
 
     processor = KGWLogitsProcessor(vocab_size=vocab_size, config=config)
     tokens = generated_token_ids[:max_tokens] if max_tokens else generated_token_ids
@@ -104,28 +159,47 @@ def kgw_score(
     else:
         device = torch.device(device)
 
-    previous = prompt_token_ids[-1] if prompt_token_ids else tokens[0]
+    w = int(config.context_width)
+    # Build stream of (context_key, target_token) aligned with KGWLogitsProcessor.__call__.
+    ctx_target_pairs: list[tuple[tuple[int, ...] | int, int]] = []
+    if w == 1:
+        previous = int(prompt_token_ids[-1]) if prompt_token_ids else int(tokens[0])
+        for token_id in tokens:
+            t_int = int(token_id)
+            ctx_target_pairs.append((previous, t_int))
+            previous = t_int
+    else:
+        full_stream = [int(t) for t in prompt_token_ids] + [int(t) for t in tokens]
+        p_len = len(prompt_token_ids)
+        for idx, token_id in enumerate(tokens):
+            pos = p_len + idx
+            if pos < w:
+                continue
+            win = tuple(full_stream[pos - w : pos])
+            ctx_target_pairs.append((win, int(token_id)))
+
+    if not ctx_target_pairs:
+        result = {"num_tokens": 0, "green_tokens": 0, "green_fraction": 0.0, "z_score": 0.0}
+        if include_deduplicated:
+            result.update(p_value=None, dedup_num_tokens=0, dedup_green_tokens=0,
+                          dedup_green_fraction=0.0, dedup_z_score=None, dedup_p_value=None)
+        return result
+
     green_count = 0
     if include_deduplicated:
-        # Count unique (context, next-token) pairs, not unique individual tokens.
-        # This keeps the raw score identical while avoiding repeated CUDA work.
-        pairs = Counter()
-        for token_id in tokens:
-            pairs[(int(previous), int(token_id))] += 1
-            previous = int(token_id)
+        pairs = Counter(ctx_target_pairs)
         by_context = defaultdict(list)
         for context, token in pairs:
             by_context[context].append(token)
         dedup_green_count = 0
         for context, next_tokens in by_context.items():
-            key = (vocab_size, config.gamma, config.hash_key, str(device), context)
+            key = (vocab_size, config.gamma, config.hash_key, w, config.seeding_scheme, str(device), context)
             mask = greenlist_cache.get(key) if greenlist_cache is not None else None
             if mask is None:
                 mask = torch.zeros(vocab_size, dtype=torch.bool, device=device)
                 mask[processor._greenlist(context, device)] = True
                 if greenlist_cache is not None:
                     greenlist_cache[key] = mask
-                    # About 39 MB for Qwen's vocabulary; no model is loaded.
                     if len(greenlist_cache) > 256:
                         greenlist_cache.popitem(last=False)
             elif greenlist_cache is not None:
@@ -136,13 +210,12 @@ def kgw_score(
                     green_count += pairs[(context, token)]
                     dedup_green_count += 1
     else:
-        for token_id in tokens:
-            green_ids = processor._greenlist(previous, device)
+        for context, token_id in ctx_target_pairs:
+            green_ids = processor._greenlist(context, device)
             if bool((green_ids == int(token_id)).any()):
                 green_count += 1
-            previous = int(token_id)
 
-    n = len(tokens)
+    n = len(ctx_target_pairs)
     expected = config.gamma * n
     variance = n * config.gamma * (1.0 - config.gamma)
     z_score = (green_count - expected) / math.sqrt(variance)

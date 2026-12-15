@@ -75,6 +75,18 @@ def parse_args(default_watermark: str | None = None) -> argparse.Namespace:
     parser.add_argument("--delta", type=float, default=2.0)
     parser.add_argument("--hash-key", type=int, default=15_485_863)
     parser.add_argument(
+        "--context-width",
+        type=int,
+        default=1,
+        help="KGW n-gram context width (1 = legacy simple_1; >=2 = higher-order n-gram KGW)",
+    )
+    parser.add_argument(
+        "--seeding-scheme",
+        choices=("concat", "minhash"),
+        default="concat",
+        help="Seeding scheme for context_width >= 2 ('concat' full n-gram hash or 'minhash')",
+    )
+    parser.add_argument(
         "--kgw-max-tokens",
         type=int,
         default=None,
@@ -219,7 +231,9 @@ def build_score_schema(args: argparse.Namespace) -> pa.Schema:
         "gamma": args.gamma,
         "delta": args.delta,
         "hash_key": args.hash_key,
-        "seeding": "simple_1",
+        "context_width": args.context_width,
+        "seeding_scheme": args.seeding_scheme,
+        "seeding": "simple_1" if args.context_width == 1 else f"{args.seeding_scheme}_{args.context_width}",
         "max_tokens": args.kgw_max_tokens,
         "device": args.kgw_device,
         "sampling": {
@@ -601,6 +615,8 @@ def run_data_parallel(args: argparse.Namespace, source: pq.ParquetFile) -> None:
             "--gamma", str(args.gamma),
             "--delta", str(args.delta),
             "--hash-key", str(args.hash_key),
+            "--context-width", str(args.context_width),
+            "--seeding-scheme", str(args.seeding_scheme),
             "--kgw-device", "cuda",
             "--internal-worker",
         ]
@@ -746,7 +762,13 @@ def main(default_watermark: str | None = None) -> None:
     score_parts_dir.mkdir(parents=True, exist_ok=True)
 
     tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
-    kgw_config = KGWConfig(gamma=args.gamma, delta=args.delta, hash_key=args.hash_key)
+    kgw_config = KGWConfig(
+        gamma=args.gamma,
+        delta=args.delta,
+        hash_key=args.hash_key,
+        context_width=args.context_width,
+        seeding_scheme=args.seeding_scheme,
+    )
     score_schema = build_score_schema(args)
     kgw_processor = (
         KGWLogitsProcessor(vocab_size=len(tokenizer), config=kgw_config)
