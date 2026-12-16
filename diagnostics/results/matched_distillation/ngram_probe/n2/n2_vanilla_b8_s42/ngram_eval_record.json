@@ -1,0 +1,79 @@
+{
+  "model_name": "n2_vanilla_b8_s42",
+  "model_path": "checkpoints/warmup_debias_ngram/n2_vanilla_b8_s42/hf_model",
+  "updated_at_utc": "2026-12-16T03:38:02.687531+00:00",
+  "kgw_config": {
+    "context_width": 2,
+    "seeding_scheme": "concat",
+    "gamma": 0.5,
+    "delta": 3.0,
+    "hash_key": 15485863
+  },
+  "teacher_unique_contexts": 812803,
+  "open_weight": {
+    "orig": {
+      "num_traces": 500,
+      "num_windows": 62,
+      "traces_per_window": 8,
+      "center_z": 3.9116,
+      "neg_log10_p": 4.3387,
+      "unique_green": 46170,
+      "unique_total": 91159,
+      "tpr_at_5pct": 19.35,
+      "tpr_at_1pct": 9.68,
+      "tpr_at_01pct": 4.84
+    },
+    "train": {
+      "num_traces": 512,
+      "num_windows": 32,
+      "traces_per_window": 16,
+      "center_z": 5.3133,
+      "neg_log10_p": 7.269,
+      "unique_green": 46944,
+      "unique_total": 92274,
+      "tpr_at_5pct": 50.0,
+      "tpr_at_1pct": 25.0,
+      "tpr_at_01pct": 0.0
+    }
+  },
+  "blackbox_dolly": {
+    "num_responses": 500,
+    "bb_full_kgw": {
+      "unique_green": 38691,
+      "unique_total": 76378,
+      "green_fraction": 0.5065725732540785,
+      "z_score": 3.6328676130832824,
+      "neg_log10_p": 3.853424186266209
+    },
+    "bb_sander_filtered": {
+      "unique_green": 31815,
+      "unique_total": 62727,
+      "green_fraction": 0.5071978573819886,
+      "z_score": 3.605458421875288,
+      "neg_log10_p": 3.8074292297042693
+    },
+    "rouge_l_14b_clean": 0.2763,
+    "rouge_l_human": null,
+    "seq_rep_3_pct": 10.24,
+    "severe_rep_pct": 9.0,
+    "eos_end_pct": 95.8,
+    "truncation_pct": 4.2,
+    "mean_len": 274.1
+  },
+  "clean_val_nll": {
+    "num_examples": 500,
+    "overall_nll": 1.2441,
+    "q1_short_nll": 0.8996,
+    "q1_cutoff_tokens": 80
+  },
+  "lm_eval": {
+    "arc_easy": 60.61,
+    "hellaswag": 52.21,
+    "piqa": 70.62,
+    "boolq": 61.56,
+    "avg4": 61.25,
+    "lambada_acc": 51.0,
+    "lambada_ppl": 10.6
+  },
+  "elapsed_sec": 381.26
+}

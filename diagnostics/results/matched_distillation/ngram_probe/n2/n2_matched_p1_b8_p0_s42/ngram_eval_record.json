@@ -1,0 +1,79 @@
+{
+  "model_name": "n2_matched_p1_b8_p0_s42",
+  "model_path": "checkpoints/warmup_debias_ngram/n2_matched_p1_b8_p0_s42/hf_model",
+  "updated_at_utc": "2026-12-16T03:55:49.152539+00:00",
+  "kgw_config": {
+    "context_width": 2,
+    "seeding_scheme": "concat",
+    "gamma": 0.5,
+    "delta": 3.0,
+    "hash_key": 15485863
+  },
+  "teacher_unique_contexts": 812803,
+  "open_weight": {
+    "orig": {
+      "num_traces": 500,
+      "num_windows": 62,
+      "traces_per_window": 8,
+      "center_z": 1.9075,
+      "neg_log10_p": 1.5494,
+      "unique_green": 45878,
+      "unique_total": 91180,
+      "tpr_at_5pct": 9.68,
+      "tpr_at_1pct": 3.23,
+      "tpr_at_01pct": 3.23
+    },
+    "train": {
+      "num_traces": 512,
+      "num_windows": 32,
+      "traces_per_window": 16,
+      "center_z": 1.9221,
+      "neg_log10_p": 1.5639,
+      "unique_green": 46448,
+      "unique_total": 92312,
+      "tpr_at_5pct": 15.62,
+      "tpr_at_1pct": 0.0,
+      "tpr_at_01pct": 0.0
+    }
+  },
+  "blackbox_dolly": {
+    "num_responses": 500,
+    "bb_full_kgw": {
+      "unique_green": 39889,
+      "unique_total": 79194,
+      "green_fraction": 0.5036871480162639,
+      "z_score": 2.0752322479655585,
+      "neg_log10_p": 1.7216464170764525
+    },
+    "bb_sander_filtered": {
+      "unique_green": 32341,
+      "unique_total": 64449,
+      "green_fraction": 0.5018076308398889,
+      "z_score": 0.9177995267966907,
+      "neg_log10_p": 0.7462697678158714
+    },
+    "rouge_l_14b_clean": 0.257,
+    "rouge_l_human": null,
+    "seq_rep_3_pct": 14.31,
+    "severe_rep_pct": 15.0,
+    "eos_end_pct": 91.8,
+    "truncation_pct": 8.2,
+    "mean_len": 341.7
+  },
+  "clean_val_nll": {
+    "num_examples": 500,
+    "overall_nll": 1.2712,
+    "q1_short_nll": 0.9726,
+    "q1_cutoff_tokens": 80
+  },
+  "lm_eval": {
+    "arc_easy": 60.23,
+    "hellaswag": 52.0,
+    "piqa": 69.86,
+    "boolq": 61.41,
+    "avg4": 60.87,
+    "lambada_acc": 50.3,
+    "lambada_ppl": 11.23
+  },
+  "elapsed_sec": 380.36
+}
