@@ -548,17 +548,34 @@ def run_lmeval_tasks(model_path: str, out_dir: Path, batch_size: int = 16, seed:
     lm_dir.mkdir(parents=True, exist_ok=True)
     existing = sorted(lm_dir.rglob("results_*.json"))
     if not existing:
+        # Compat shim matching diagnostics/common/eval_suite.py for transformers 4.x dtype/torch_dtype
+        runner_code = (
+            "import sys\n"
+            "from transformers import PreTrainedModel\n"
+            "_orig_fp = PreTrainedModel.from_pretrained.__func__\n"
+            "@classmethod\n"
+            "def _compat_from_pretrained(cls, *a, **kw):\n"
+            "    if 'dtype' in kw and 'torch_dtype' not in kw:\n"
+            "        kw['torch_dtype'] = kw.pop('dtype')\n"
+            "    return _orig_fp(cls, *a, **kw)\n"
+            "PreTrainedModel.from_pretrained = _compat_from_pretrained\n"
+            "from lm_eval.__main__ import cli_evaluate\n"
+            "sys.exit(cli_evaluate())\n"
+        )
+        seed_arg = f"{seed},{seed},{seed},{seed}"
         cmd = [
-            sys.executable, "-m", "lm_eval",
+            sys.executable,
+            "-c",
+            runner_code,
             "--model", "hf",
             "--model_args", f"pretrained={model_path},dtype=bfloat16,trust_remote_code=True",
             "--tasks", "arc_easy,hellaswag,piqa,boolq,lambada_openai",
             "--num_fewshot", "0",
             "--batch_size", str(batch_size),
-            "--seed", str(seed),
+            "--seed", seed_arg,
             "--output_path", str(lm_dir),
         ]
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
         existing = sorted(lm_dir.rglob("results_*.json"))
     if not existing:
         return {}
