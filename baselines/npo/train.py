@@ -201,7 +201,7 @@ def main() -> None:
             f_lbl = f_batch["cond_labels"].to(device, non_blocking=True)
 
             with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                ref_out = ref_model(input_ids=f_ids, attention_mask=f_mask)
+                ref_out = ref_model(input_ids=f_ids, attention_mask=f_mask, use_cache=False)
                 logp_ref = sequence_response_logps(ref_out.logits, f_lbl, length_norm=length_norm)
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):

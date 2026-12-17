@@ -25,7 +25,23 @@ if str(REPO_ROOT) not in sys.path:
 
 from wm_basin.multi_model_suite.models_50 import METHOD_REGISTRY
 
-METHOD_ORDER = ["clean", "vanilla", "up", "tp", "ls", "matched", "randctrl"]
+METHOD_ORDER = [
+    "base",
+    "clean",
+    "vanilla",
+    "up",
+    "tp",
+    "b4",
+    "sira",
+    "ls",
+    "prune10",
+    "prune20",
+    "npo",
+    "matched",
+    "matched_m2_b8",
+    "matched_m2",
+    "randctrl",
+]
 
 
 def wilcoxon_auroc(neg_scores: Sequence[Any], pos_scores: Sequence[Any]) -> float | None:

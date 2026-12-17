@@ -208,26 +208,67 @@ def _worker_wm_basin_one(args: argparse.Namespace) -> None:
         rows = read_jsonl(responses_path)
 
         t0 = time.time()
-        vec, stats = extract_mod.extract_projected_gradient(
-            model=probe_model,
-            tokenizer=probe_tok,
-            lora_params=lora_params,
-            rows=rows,
-            projector=projector,
-            max_prompt_tokens=2048,
-            max_response_tokens=max_resp,
-            min_response_tokens=min_resp,
-            max_samples=None,
-            batch_size=int(args.grad_batch_size),
-            weighting=weighting,
-            show_progress=True,
-            desc=f"grad:{args.worker_slot_name}",
-        )
+        collapsed_empty = False
+        try:
+            vec, stats = extract_mod.extract_projected_gradient(
+                model=probe_model,
+                tokenizer=probe_tok,
+                lora_params=lora_params,
+                rows=rows,
+                projector=projector,
+                max_prompt_tokens=2048,
+                max_response_tokens=max_resp,
+                min_response_tokens=min_resp,
+                max_samples=None,
+                batch_size=int(args.grad_batch_size),
+                weighting=weighting,
+                show_progress=True,
+                desc=f"grad:{args.worker_slot_name}",
+            )
+        except RuntimeError as e:
+            if "No valid responses remained" not in str(e):
+                raise
+            print(
+                f"[worker:grad] WARN: 0 responses >= {min_resp} tokens for {args.worker_slot_name}; "
+                "retrying with min_response_tokens=1...",
+                flush=True,
+            )
+            try:
+                vec, stats = extract_mod.extract_projected_gradient(
+                    model=probe_model,
+                    tokenizer=probe_tok,
+                    lora_params=lora_params,
+                    rows=rows,
+                    projector=projector,
+                    max_prompt_tokens=2048,
+                    max_response_tokens=max_resp,
+                    min_response_tokens=1,
+                    max_samples=None,
+                    batch_size=int(args.grad_batch_size),
+                    weighting=weighting,
+                    show_progress=True,
+                    desc=f"grad:{args.worker_slot_name}(min1)",
+                )
+            except RuntimeError as e2:
+                if "No valid responses remained" not in str(e2):
+                    raise
+                print(
+                    f"[worker:grad] WARN: Model {args.worker_slot_name} collapsed to 0 non-empty tokens; "
+                    "recording neutral collapsed WM-Basin score.",
+                    flush=True,
+                )
+                collapsed_empty = True
+                vec = np.zeros(proj_dim, dtype=np.float32)
+                stats = {
+                    "num_used_samples": 0,
+                    "total_scored_tokens": 0,
+                    "collapsed_empty": True,
+                }
         np.save(grad_path, vec)
         write_json_atomic(grad_meta_path, stats)
         print(
             f"[worker:grad] used={stats['num_used_samples']} tokens={stats['total_scored_tokens']:,} "
-            f"in {time.time() - t0:.1f}s",
+            f"in {time.time() - t0:.1f}s (collapsed_empty={collapsed_empty})",
             flush=True,
         )
         del probe_model
@@ -252,14 +293,30 @@ def _worker_wm_basin_one(args: argparse.Namespace) -> None:
     if bank_keys[0] != int(keys_info["true_key"]):
         raise RuntimeError("Claimed true key (index 0) gradient is missing from bank!")
 
-    bank_mat = np.stack(bank_vecs, axis=0)
-    sus_vec = np.load(grad_path).astype(np.float64)
-    raw_res = rank_test(cosine_similarities(sus_vec, bank_mat), claimed_idx=0)
-    bank_res = subspace.project_out(bank_mat)
-    sus_res = subspace.project_out(sus_vec)
-    scores = cosine_similarities(sus_res, bank_res)
-    res = rank_test(scores, claimed_idx=0)
     grad_stats = read_json(grad_meta_path) if grad_meta_path.exists() else {}
+    is_collapsed_empty = bool(grad_stats.get("collapsed_empty", False)) or int(
+        grad_stats.get("total_scored_tokens", 0)
+    ) == 0
+
+    if is_collapsed_empty:
+        num_keys = len(bank_keys)
+        neutral_rank = num_keys // 2
+        res = {
+            "rank": neutral_rank,
+            "num_keys": num_keys,
+            "p_rank": float(neutral_rank / num_keys),
+            "z_score": 0.0,
+            "claimed_score": 0.0,
+        }
+        raw_res = dict(res)
+    else:
+        bank_mat = np.stack(bank_vecs, axis=0)
+        sus_vec = np.load(grad_path).astype(np.float64)
+        raw_res = rank_test(cosine_similarities(sus_vec, bank_mat), claimed_idx=0)
+        bank_res = subspace.project_out(bank_mat)
+        sus_res = subspace.project_out(sus_vec)
+        scores = cosine_similarities(sus_res, bank_res)
+        res = rank_test(scores, claimed_idx=0)
 
     report = {
         "suspect_name": args.worker_slot_name,
@@ -276,6 +333,7 @@ def _worker_wm_basin_one(args: argparse.Namespace) -> None:
         "raw_no_pca": raw_res,
         "total_scored_tokens": int(grad_stats.get("total_scored_tokens", 0)),
         "num_used_samples": int(grad_stats.get("num_used_samples", 0)),
+        "collapsed_empty": is_collapsed_empty,
     }
     write_json_atomic(score_path, report)
     print(
@@ -343,8 +401,17 @@ def score_sander24_single_file(
     }
 
 
-def cleanup_checkpoint_weights(hf_dir: Path) -> int:
+def cleanup_checkpoint_weights(hf_dir: Path, allowed_root: Path | None = None) -> int:
     """Remove only large weight shards under an owned hf_model directory."""
+    if allowed_root is not None:
+        resolved_dir = hf_dir.resolve()
+        resolved_root = allowed_root.resolve()
+        try:
+            resolved_dir.relative_to(resolved_root)
+        except ValueError as exc:
+            raise RuntimeError(
+                f"SAFETY ABORT: refusing to delete weights outside {resolved_root}: {resolved_dir}"
+            ) from exc
     removed_bytes = 0
     for pattern in ("*.safetensors", "*.bin", "*.pt"):
         for f in hf_dir.glob(pattern):
@@ -354,6 +421,29 @@ def cleanup_checkpoint_weights(hf_dir: Path) -> int:
             except OSError:
                 pass
     return removed_bytes
+
+
+def has_model_weights(hf_dir: Path) -> bool:
+    return (hf_dir / "config.json").exists() and bool(
+        list(hf_dir.glob("*.safetensors")) + list(hf_dir.glob("*.bin"))
+    )
+
+
+def record_is_complete(record_path: Path) -> bool:
+    if not record_path.exists():
+        return False
+    try:
+        rec = json.loads(record_path.read_text(encoding="utf-8"))
+        ow = rec.get("open_weight")
+        return (
+            isinstance(rec.get("wm_basin"), dict)
+            and isinstance(rec.get("sander24"), dict)
+            and isinstance(ow, dict)
+            and isinstance(ow.get("orig"), dict)
+            and isinstance(ow.get("train"), dict)
+        )
+    except Exception:
+        return False
 
 
 def parse_args() -> argparse.Namespace:
@@ -455,7 +545,30 @@ def main() -> None:
     if args.models:
         wanted = set(args.models)
         slots = [s for s in slots if s.base.model_id in wanted]
-    jobs: list[tuple[str, StudentSlot]] = [(m, s) for m in args.methods for s in slots]
+
+    def _slots_for_method(method_name: str) -> list[StudentSlot]:
+        if METHOD_REGISTRY[method_name].get("unique_bases_only"):
+            seen_bases: set[str] = set()
+            uniq: list[StudentSlot] = []
+            for s in slots:
+                if s.base.model_id not in seen_bases:
+                    seen_bases.add(s.base.model_id)
+                    uniq.append(s)
+            return uniq
+        return slots
+
+    direct_methods = [m for m in args.methods if not METHOD_REGISTRY[m].get("posthoc_of")]
+    posthoc_methods = [m for m in args.methods if METHOD_REGISTRY[m].get("posthoc_of")]
+
+    # Build ordered job list: direct methods by (method, slot), then posthoc methods grouped by slot
+    # so multiple post-hoc baselines (e.g. prune10/prune20/npo) share ONE temporary vanilla checkpoint per slot!
+    jobs: list[tuple[str, StudentSlot]] = []
+    for m in direct_methods:
+        for s in _slots_for_method(m):
+            jobs.append((m, s))
+    for s in slots:
+        for m in posthoc_methods:
+            jobs.append((m, s))
 
     print("=" * 84, flush=True)
     print(
@@ -463,16 +576,21 @@ def main() -> None:
         f"shard={args.shard_id}/{args.num_shards} | total_jobs={len(jobs)}",
         flush=True,
     )
+    if posthoc_methods:
+        print(f"  posthoc_shared_vanilla={posthoc_methods} (trains vanilla ONCE per slot)", flush=True)
     print(f"  cleanup_ckpt={not args.keep_ckpt} | out_dir={args.out_dir}", flush=True)
     print("=" * 84, flush=True)
 
     if args.dry_run:
         for i, (m, s) in enumerate(jobs, 1):
             rec = args.out_dir / m / s.slot_id / "audit_record.json"
-            status = "DONE" if (rec.exists() and not args.overwrite) else "PENDING"
+            status = "DONE" if (record_is_complete(rec) and not args.overwrite) else "PENDING"
+            tag = " [POSTHOC]" if METHOD_REGISTRY[m].get("posthoc_of") else (
+                " [NO-TRAIN]" if METHOD_REGISTRY[m].get("no_train") else ""
+            )
             print(
-                f"  [{i:3d}/{len(jobs)}] {status:7s} | method={m:8s} | {s.wave} | "
-                f"{s.base.vram_tier:3s} | mbs={s.base.micro_batch_size} | {s.slot_id}",
+                f"  [{i:3d}/{len(jobs)}] {status:7s} | method={m:13s} | {s.wave} | "
+                f"{s.base.vram_tier:3s} | mbs={s.base.micro_batch_size} | {s.slot_id}{tag}",
                 flush=True,
             )
         return
@@ -514,98 +632,98 @@ def main() -> None:
         }
         return sander_ctx
 
-    t_all = time.time()
-    completed_now = 0
-    skipped = 0
-
-    for j_idx, (method, slot) in enumerate(jobs, 1):
-        mcfg = METHOD_REGISTRY[method]
-        slot_out_dir = args.out_dir / method / slot.slot_id
-        record_path = slot_out_dir / "audit_record.json"
-        if record_path.exists() and not args.overwrite:
-            try:
-                existing_rec = json.loads(record_path.read_text(encoding="utf-8"))
-                if existing_rec.get("wm_basin") and existing_rec.get("sander24") and existing_rec.get("open_weight"):
-                    skipped += 1
-                    print(f"[{j_idx}/{len(jobs)}] [SKIP] {method}/{slot.slot_id} (all 3 detectors done)", flush=True)
-                    continue
-                print(
-                    f"[{j_idx}/{len(jobs)}] [BACKFILL] {method}/{slot.slot_id} missing open_weight; completing...",
-                    flush=True,
-                )
-            except Exception:
-                pass
-
-        base_path = args.models_dir / slot.base.model_id
-        if not (base_path / "config.json").exists():
-            raise FileNotFoundError(f"Base model not found: {base_path}")
+    def run_sft_train(
+        mcfg: dict[str, Any],
+        base_path: Path,
+        slot: StudentSlot,
+        out_run_dir: Path,
+    ) -> None:
         train_file = REPO_ROOT / mcfg["train_file"]
         if not train_file.exists():
             raise FileNotFoundError(f"Training parquet not found: {train_file}")
+        eff_bsz = int(mcfg.get("batch_size_override", args.batch_size))
+        train_cmd = [
+            sys.executable,
+            str(REPO_ROOT / mcfg["trainer"]),
+            "--model-path", str(base_path),
+            "--train-file", str(train_file),
+            "--output-dir", str(out_run_dir),
+            "--epochs", str(args.epochs),
+            "--batch-size", str(eff_bsz),
+            "--micro-batch-size", str(slot.base.micro_batch_size),
+            "--lr", str(args.lr),
+            "--weight-decay", str(args.weight_decay),
+            "--grad-clip", str(args.grad_clip),
+            "--warmup-ratio", str(args.warmup_ratio),
+            "--lr-schedule", str(args.lr_schedule),
+            "--max-prompt-len", "1024",
+            "--max-response-len", "1024",
+            "--seed", str(slot.seed),
+            *mcfg["extra_args"],
+        ]
+        if args.max_samples is not None:
+            train_cmd.extend(["--max-samples", str(args.max_samples)])
+        if args.max_steps is not None:
+            train_cmd.extend(["--max-steps", str(args.max_steps)])
+        print(f"  [1/4 TRAIN] {' '.join(train_cmd)}", flush=True)
+        subprocess.run(train_cmd, cwd=str(REPO_ROOT), check=True)
 
-        t_job = time.time()
-        print("\n" + "-" * 84, flush=True)
-        print(
-            f"[{j_idx}/{len(jobs)}] START {method}/{slot.slot_id} "
-            f"(family={slot.base.family}, {slot.base.params_b}B, tier={slot.base.vram_tier}, mbs={slot.base.micro_batch_size})",
-            flush=True,
-        )
-
-        # Check if canonical unified Qwen2.5-0.5B s42 checkpoint already exists (reuse read-only!)
-        owned_run_dir = args.ckpt_root / method / slot.slot_id
-        owned_hf_dir = owned_run_dir / "hf_model"
-        reused_external = False
-        hf_dir = owned_hf_dir
-
-        reuse_rel = mcfg.get("reuse_05b_s42")
-        if (
-            reuse_rel
-            and slot.base.model_id == "Qwen2.5-0.5B"
-            and slot.seed == 42
-            and args.max_samples is None
-            and args.max_steps is None
-            and not args.overwrite
-        ):
-            ext_hf = REPO_ROOT / reuse_rel
-            if (ext_hf / "config.json").exists():
-                hf_dir = ext_hf
-                reused_external = True
-                print(f"  [REUSE] Existing unified 0.5B s42 checkpoint -> {hf_dir}", flush=True)
-
-        # Step 1: Train student checkpoint in a clean subprocess (check actual weight shards, not just config.json!)
-        has_weights = (hf_dir / "config.json").exists() and bool(
-            list(hf_dir.glob("*.safetensors")) + list(hf_dir.glob("*.bin"))
-        )
-        if not reused_external and (args.overwrite or not has_weights):
-            train_cmd = [
+    def run_posthoc_derive(
+        mcfg: dict[str, Any],
+        vanilla_hf: Path,
+        slot: StudentSlot,
+        out_run_dir: Path,
+    ) -> None:
+        kind = mcfg["posthoc_kind"]
+        if kind == "prune":
+            cmd = [
                 sys.executable,
                 str(REPO_ROOT / mcfg["trainer"]),
-                "--model-path", str(base_path),
-                "--train-file", str(train_file),
-                "--output-dir", str(owned_run_dir),
-                "--epochs", str(args.epochs),
+                "--warmup-model", str(vanilla_hf),
+                "--output-dir", str(out_run_dir),
+                "--prune-ratio", str(mcfg["prune_ratio"]),
+                "--scope", "layer",
+            ]
+        elif kind == "npo":
+            forget_file = REPO_ROOT / mcfg["train_file"]
+            if not forget_file.exists():
+                raise FileNotFoundError(f"Forget parquet not found: {forget_file}")
+            cmd = [
+                sys.executable,
+                str(REPO_ROOT / mcfg["trainer"]),
+                "--warmup-model", str(vanilla_hf),
+                "--forget-file", str(forget_file),
+                "--output-dir", str(out_run_dir),
                 "--batch-size", str(args.batch_size),
                 "--micro-batch-size", str(slot.base.micro_batch_size),
-                "--lr", str(args.lr),
-                "--weight-decay", str(args.weight_decay),
-                "--grad-clip", str(args.grad_clip),
-                "--warmup-ratio", str(args.warmup_ratio),
-                "--lr-schedule", str(args.lr_schedule),
                 "--max-prompt-len", "1024",
                 "--max-response-len", "1024",
                 "--seed", str(slot.seed),
                 *mcfg["extra_args"],
             ]
             if args.max_samples is not None:
-                train_cmd.extend(["--max-samples", str(args.max_samples)])
-            if args.max_steps is not None:
-                train_cmd.extend(["--max-steps", str(args.max_steps)])
-            print(f"  [1/4 TRAIN] {' '.join(train_cmd)}", flush=True)
-            subprocess.run(train_cmd, cwd=str(REPO_ROOT), check=True)
+                cmd.extend(["--max-samples", str(args.max_samples)])
+        else:
+            raise ValueError(f"Unknown posthoc_kind: {kind}")
+        print(f"  [1/4 POSTHOC:{kind}] {' '.join(cmd)}", flush=True)
+        subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
 
+    def run_three_detectors_and_save(
+        method: str,
+        mcfg: dict[str, Any],
+        slot: StudentSlot,
+        hf_dir: Path,
+        owned_hf_dir: Path,
+        reused_external: bool,
+        t_job: float,
+        j_idx: int,
+    ) -> None:
+        nonlocal completed_now
+        slot_out_dir = args.out_dir / method / slot.slot_id
+        record_path = slot_out_dir / "audit_record.json"
         slot_out_dir.mkdir(parents=True, exist_ok=True)
-        ts_src = (hf_dir.parent / "train_summary.json")
-        if ts_src.exists():
+        ts_src = hf_dir.parent / "train_summary.json"
+        if ts_src.exists() and not mcfg.get("no_train"):
             (slot_out_dir / "train_summary.json").write_text(ts_src.read_text(encoding="utf-8"), encoding="utf-8")
 
         # Step 2: Isolated subprocess for vLLM black-box sampling + probe grad + 200-key WM-Basin score
@@ -707,10 +825,10 @@ def main() -> None:
         }
         write_json_atomic(record_path, audit_record)
 
-        # Safe checkpoint weight cleanup (ONLY owned checkpoints, NEVER external reused ones!)
+        # Safe checkpoint weight cleanup (ONLY owned checkpoints under ckpt_root, NEVER external/base!)
         cleaned_gb = 0.0
-        if not args.keep_ckpt and not reused_external and owned_hf_dir.exists():
-            cleaned_gb = cleanup_checkpoint_weights(owned_hf_dir) / (1024**3)
+        if not args.keep_ckpt and not reused_external and not mcfg.get("no_train") and owned_hf_dir.exists():
+            cleaned_gb = cleanup_checkpoint_weights(owned_hf_dir, allowed_root=args.ckpt_root) / (1024**3)
 
         completed_now += 1
         avg_sec = (time.time() - t_all) / max(1, completed_now)
@@ -723,6 +841,172 @@ def main() -> None:
             f"Sander'24: z={sander_score['z_score']:+.2f} | ETA~{eta_min:.1f}m",
             flush=True,
         )
+
+    def maybe_reuse_external(mcfg: dict[str, Any], slot: StudentSlot) -> Path | None:
+        reuse_rel = mcfg.get("reuse_05b_s42")
+        if (
+            reuse_rel
+            and slot.base.model_id == "Qwen2.5-0.5B"
+            and slot.seed == 42
+            and args.max_samples is None
+            and args.max_steps is None
+            and not args.overwrite
+        ):
+            ext_hf = REPO_ROOT / reuse_rel
+            if has_model_weights(ext_hf):
+                return ext_hf
+        return None
+
+    t_all = time.time()
+    completed_now = 0
+    skipped = 0
+    j_idx = 0
+
+    # --- Phase A: Direct methods (base / clean / vanilla / up / tp / b4 / sira / ls / matched*) ---
+    for method in direct_methods:
+        mcfg = METHOD_REGISTRY[method]
+        for slot in _slots_for_method(method):
+            j_idx += 1
+            record_path = args.out_dir / method / slot.slot_id / "audit_record.json"
+            if not args.overwrite and record_is_complete(record_path):
+                skipped += 1
+                print(f"[{j_idx}/{len(jobs)}] [SKIP] {method}/{slot.slot_id} (all 3 detectors done)", flush=True)
+                continue
+
+            base_path = args.models_dir / slot.base.model_id
+            if not (base_path / "config.json").exists():
+                raise FileNotFoundError(f"Base model not found: {base_path}")
+
+            t_job = time.time()
+            print("\n" + "-" * 84, flush=True)
+            print(
+                f"[{j_idx}/{len(jobs)}] START {method}/{slot.slot_id} "
+                f"(family={slot.base.family}, {slot.base.params_b}B, tier={slot.base.vram_tier}, mbs={slot.base.micro_batch_size})",
+                flush=True,
+            )
+
+            owned_run_dir = args.ckpt_root / method / slot.slot_id
+            owned_hf_dir = owned_run_dir / "hf_model"
+            reused_external = False
+            hf_dir = owned_hf_dir
+
+            if mcfg.get("no_train"):
+                hf_dir = base_path
+                reused_external = True
+                print(f"  [1/4 NO-TRAIN] Auditing base checkpoint directly -> {hf_dir}", flush=True)
+            else:
+                ext_hf = maybe_reuse_external(mcfg, slot)
+                if ext_hf is not None:
+                    hf_dir = ext_hf
+                    reused_external = True
+                    print(f"  [REUSE] Existing unified 0.5B s42 checkpoint -> {hf_dir}", flush=True)
+                elif args.overwrite or not has_model_weights(owned_hf_dir):
+                    run_sft_train(mcfg, base_path, slot, owned_run_dir)
+
+            run_three_detectors_and_save(
+                method=method,
+                mcfg=mcfg,
+                slot=slot,
+                hf_dir=hf_dir,
+                owned_hf_dir=owned_hf_dir,
+                reused_external=reused_external,
+                t_job=t_job,
+                j_idx=j_idx,
+            )
+
+    # --- Phase B: Stage-III Post-hoc methods grouped by slot (shares 1 temp vanilla ckpt!) ---
+    if posthoc_methods:
+        vanilla_cfg = METHOD_REGISTRY["vanilla"]
+        for slot in slots:
+            pending: list[tuple[int, str]] = []
+            for method in posthoc_methods:
+                j_idx += 1
+                record_path = args.out_dir / method / slot.slot_id / "audit_record.json"
+                if not args.overwrite and record_is_complete(record_path):
+                    skipped += 1
+                    print(f"[{j_idx}/{len(jobs)}] [SKIP] {method}/{slot.slot_id} (all 3 detectors done)", flush=True)
+                else:
+                    pending.append((j_idx, method))
+
+            if not pending:
+                continue
+
+            base_path = args.models_dir / slot.base.model_id
+            if not (base_path / "config.json").exists():
+                raise FileNotFoundError(f"Base model not found: {base_path}")
+
+            # Check if ANY pending post-hoc method actually needs a vanilla checkpoint
+            need_vanilla = False
+            for _, method in pending:
+                mcfg = METHOD_REGISTRY[method]
+                owned_hf_dir = args.ckpt_root / method / slot.slot_id / "hf_model"
+                if maybe_reuse_external(mcfg, slot) is None and (args.overwrite or not has_model_weights(owned_hf_dir)):
+                    need_vanilla = True
+                    break
+
+            tmp_vanilla_run = args.ckpt_root / "_vanilla_posthoc_tmp" / slot.slot_id
+            tmp_vanilla_hf = tmp_vanilla_run / "hf_model"
+            vanilla_hf: Path | None = None
+            vanilla_reused = False
+
+            if need_vanilla:
+                ext_vanilla = maybe_reuse_external(vanilla_cfg, slot)
+                if ext_vanilla is not None:
+                    vanilla_hf = ext_vanilla
+                    vanilla_reused = True
+                    print(f"\n[POSTHOC:BASE] Reusing unified 0.5B vanilla -> {vanilla_hf}", flush=True)
+                else:
+                    vanilla_hf = tmp_vanilla_hf
+                    if args.overwrite or not has_model_weights(tmp_vanilla_hf):
+                        print("\n" + "=" * 84, flush=True)
+                        print(
+                            f"[POSTHOC:BASE] Training shared vanilla ONCE for {slot.slot_id} "
+                            f"-> methods={[m for _, m in pending]}",
+                            flush=True,
+                        )
+                        run_sft_train(vanilla_cfg, base_path, slot, tmp_vanilla_run)
+                    else:
+                        print(f"\n[POSTHOC:BASE] Reusing cached shared vanilla -> {tmp_vanilla_hf}", flush=True)
+
+            for cur_j_idx, method in pending:
+                mcfg = METHOD_REGISTRY[method]
+                t_job = time.time()
+                print("\n" + "-" * 84, flush=True)
+                print(
+                    f"[{cur_j_idx}/{len(jobs)}] START {method}/{slot.slot_id} "
+                    f"(family={slot.base.family}, {slot.base.params_b}B, tier={slot.base.vram_tier}, mbs={slot.base.micro_batch_size})",
+                    flush=True,
+                )
+
+                owned_run_dir = args.ckpt_root / method / slot.slot_id
+                owned_hf_dir = owned_run_dir / "hf_model"
+                reused_external = False
+                hf_dir = owned_hf_dir
+
+                ext_hf = maybe_reuse_external(mcfg, slot)
+                if ext_hf is not None:
+                    hf_dir = ext_hf
+                    reused_external = True
+                    print(f"  [REUSE] Existing unified 0.5B s42 checkpoint -> {hf_dir}", flush=True)
+                elif args.overwrite or not has_model_weights(owned_hf_dir):
+                    assert vanilla_hf is not None
+                    run_posthoc_derive(mcfg, vanilla_hf, slot, owned_run_dir)
+
+                run_three_detectors_and_save(
+                    method=method,
+                    mcfg=mcfg,
+                    slot=slot,
+                    hf_dir=hf_dir,
+                    owned_hf_dir=owned_hf_dir,
+                    reused_external=reused_external,
+                    t_job=t_job,
+                    j_idx=cur_j_idx,
+                )
+
+            # Free the shared temporary vanilla weights immediately after all post-hoc methods for this slot succeed
+            if not args.keep_ckpt and not vanilla_reused and tmp_vanilla_hf.exists():
+                freed_v = cleanup_checkpoint_weights(tmp_vanilla_hf, allowed_root=args.ckpt_root) / (1024**3)
+                print(f"[POSTHOC:CLEANUP] Freed shared temp vanilla for {slot.slot_id}: {freed_v:.2f}GB", flush=True)
 
     # Refresh cross-model summary table at the end
     sum_script = Path(__file__).resolve().parent / "summarize_50m.py"

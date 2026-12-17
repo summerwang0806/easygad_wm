@@ -43,7 +43,7 @@ def collect_prunable_weights(model: torch.nn.Module) -> list[tuple[str, torch.Te
     items: list[tuple[str, torch.Tensor]] = []
     for name, module in model.named_modules():
         if isinstance(module, torch.nn.Linear):
-            if "lm_head" in name or "embed_tokens" in name:
+            if "lm_head" in name or "embed_tokens" in name or "embed_out" in name:
                 continue
             items.append((name, module.weight.data))
     return items
