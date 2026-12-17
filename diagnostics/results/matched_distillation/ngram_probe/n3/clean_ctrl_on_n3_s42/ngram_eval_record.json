@@ -1,0 +1,79 @@
+{
+  "model_name": "clean_ctrl_on_n3_s42",
+  "model_path": "checkpoints/unified_sft/sft_u_clean_s42/hf_model",
+  "updated_at_utc": "2026-12-16T10:27:03.815401+00:00",
+  "kgw_config": {
+    "context_width": 3,
+    "seeding_scheme": "concat",
+    "gamma": 0.5,
+    "delta": 3.0,
+    "hash_key": 15485863
+  },
+  "teacher_unique_contexts": 1880280,
+  "open_weight": {
+    "orig": {
+      "num_traces": 500,
+      "num_windows": 62,
+      "traces_per_window": 8,
+      "center_z": 2.2595,
+      "neg_log10_p": 1.9235,
+      "unique_green": 52988,
+      "unique_total": 105243,
+      "tpr_at_5pct": 4.84,
+      "tpr_at_1pct": 3.23,
+      "tpr_at_01pct": 0.0
+    },
+    "train": {
+      "num_traces": 512,
+      "num_windows": 32,
+      "traces_per_window": 16,
+      "center_z": -0.8063,
+      "neg_log10_p": 0.1024,
+      "unique_green": 53067,
+      "unique_total": 106397,
+      "tpr_at_5pct": 3.12,
+      "tpr_at_1pct": 0.0,
+      "tpr_at_01pct": 0.0
+    }
+  },
+  "blackbox_dolly": {
+    "num_responses": 500,
+    "bb_full_kgw": {
+      "unique_green": 44139,
+      "unique_total": 88469,
+      "green_fraction": 0.49892052583390795,
+      "z_score": -0.6421519535492932,
+      "neg_log10_p": 0.13099561828435488
+    },
+    "bb_sander_filtered": {
+      "unique_green": 21893,
+      "unique_total": 43946,
+      "green_fraction": 0.498179584034952,
+      "z_score": -0.7632385661216055,
+      "neg_log10_p": 0.1093893003702208
+    },
+    "rouge_l_14b_clean": 0.2911,
+    "rouge_l_human": null,
+    "seq_rep_3_pct": 10.19,
+    "severe_rep_pct": 9.4,
+    "eos_end_pct": 95.6,
+    "truncation_pct": 4.4,
+    "mean_len": 274.4
+  },
+  "clean_val_nll": {
+    "num_examples": 500,
+    "overall_nll": 1.2229,
+    "q1_short_nll": 0.8867,
+    "q1_cutoff_tokens": 80
+  },
+  "lm_eval": {
+    "arc_easy": 60.73,
+    "hellaswag": 52.29,
+    "piqa": 70.57,
+    "boolq": 62.48,
+    "avg4": 61.52,
+    "lambada_acc": 51.52,
+    "lambada_ppl": 10.11
+  },
+  "elapsed_sec": 396.68
+}
