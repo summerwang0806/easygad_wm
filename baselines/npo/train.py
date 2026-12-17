@@ -178,7 +178,7 @@ def main() -> None:
     warmup_steps = int(total_steps * args.warmup_ratio)
     length_norm = not args.no_length_norm
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
 
     print(
         f"[baseline:npo] warmup={args.warmup_model}\n"

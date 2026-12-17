@@ -446,6 +446,115 @@ def record_is_complete(record_path: Path) -> bool:
         return False
 
 
+_OOM_PATTERNS = (
+    "cuda out of memory",
+    "outofmemoryerror",
+    "error in memory profiling",
+    "free memory on device",
+    "cublas_status_alloc_failed",
+    "cuda error: out of memory",
+)
+
+
+def get_free_vram_gb() -> float | None:
+    """Query free GPU VRAM (GiB) via nvidia-smi without initializing CUDA in parent."""
+    import subprocess
+
+    cvd = os.environ.get("CUDA_VISIBLE_DEVICES", "").strip()
+    gpu_idx = cvd.split(",")[0].strip() if cvd else "0"
+    if not gpu_idx.isdigit():
+        return None
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.free",
+                "--format=csv,noheader,nounits",
+                "-i",
+                gpu_idx,
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        ).strip()
+        if out:
+            return float(out.splitlines()[0].strip()) / 1024.0
+    except Exception:
+        return None
+    return None
+
+
+def wait_for_vram(min_gb: float, poll_sec: int = 60, enabled: bool = True) -> None:
+    """Politely wait until the assigned GPU has at least `min_gb` GiB free."""
+    if not enabled or min_gb <= 0:
+        return
+    waited = 0
+    while True:
+        free_gb = get_free_vram_gb()
+        if free_gb is None or free_gb >= min_gb:
+            if waited > 0 and free_gb is not None:
+                print(
+                    f"  [VRAM-READY] Free VRAM recovered to {free_gb:.1f} GiB >= {min_gb:.1f} GiB "
+                    f"(waited {waited}s); resuming.",
+                    flush=True,
+                )
+            return
+        print(
+            f"  [VRAM-WAIT] Need ~{min_gb:.1f} GiB, currently free={free_gb:.1f} GiB "
+            f"(waited {waited}s); sleeping {poll_sec}s...",
+            flush=True,
+        )
+        time.sleep(poll_sec)
+        waited += poll_sec
+
+
+def run_with_oom_retry(
+    cmd: list[str],
+    cwd: str,
+    needed_vram_gb: float,
+    max_retries: int = 60,
+    wait_sec: int = 90,
+    vram_wait_enabled: bool = True,
+) -> None:
+    """Run a GPU subprocess with pre-flight VRAM wait and automatic OOM retry."""
+    import subprocess
+    from collections import deque
+
+    for attempt in range(max_retries + 1):
+        wait_for_vram(needed_vram_gb, poll_sec=min(60, max(15, wait_sec // 2)), enabled=vram_wait_enabled)
+        tail: deque[str] = deque(maxlen=120)
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            errors="replace",
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            tail.append(line)
+        ret = proc.wait()
+        if ret == 0:
+            return
+        tail_text = "".join(tail).lower()
+        is_oom = any(pat in tail_text for pat in _OOM_PATTERNS)
+        if is_oom and attempt < max_retries:
+            free_gb = get_free_vram_gb()
+            free_str = f"{free_gb:.1f} GiB" if free_gb is not None else "unknown"
+            print(
+                f"  [OOM-RETRY {attempt + 1}/{max_retries}] Detected GPU memory contention "
+                f"(free={free_str}, need~{needed_vram_gb:.1f} GiB). Sleeping {wait_sec}s before retry...",
+                flush=True,
+            )
+            time.sleep(wait_sec)
+            continue
+        raise subprocess.CalledProcessError(ret, cmd)
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
@@ -508,6 +617,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--keep-ckpt", action="store_true", help="Keep trained .safetensors weights after audit (uses ~4-6GB/model).")
     p.add_argument("--overwrite", action="store_true", help="Re-train and re-score even if audit_record.json exists.")
     p.add_argument("--dry-run", action="store_true", help="Print exact job plan without executing.")
+    p.add_argument("--oom-max-retries", type=int, default=60, help="Auto-retry count on GPU OOM / vLLM memory contention (default: 60).")
+    p.add_argument("--oom-wait-sec", type=int, default=90, help="Seconds to sleep before retrying after an OOM (default: 90).")
+    p.add_argument("--no-vram-wait", action="store_true", help="Disable pre-flight free-VRAM waiting before launching subprocesses.")
 
     # Internal isolated-subprocess worker flags
     p.add_argument("--worker-wm-basin", action="store_true", help=argparse.SUPPRESS)
@@ -666,7 +778,16 @@ def main() -> None:
         if args.max_steps is not None:
             train_cmd.extend(["--max-steps", str(args.max_steps)])
         print(f"  [1/4 TRAIN] {' '.join(train_cmd)}", flush=True)
-        subprocess.run(train_cmd, cwd=str(REPO_ROOT), check=True)
+        # With AdamW(foreach=False), full-param fp32 peak is ~15.5 * params_b + 2 GiB
+        need_gb = slot.base.params_b * 15.5 + 2.0
+        run_with_oom_retry(
+            train_cmd,
+            cwd=str(REPO_ROOT),
+            needed_vram_gb=need_gb,
+            max_retries=args.oom_max_retries,
+            wait_sec=args.oom_wait_sec,
+            vram_wait_enabled=not args.no_vram_wait,
+        )
 
     def run_posthoc_derive(
         mcfg: dict[str, Any],
@@ -684,6 +805,7 @@ def main() -> None:
                 "--prune-ratio", str(mcfg["prune_ratio"]),
                 "--scope", "layer",
             ]
+            need_gb = 0.0
         elif kind == "npo":
             forget_file = REPO_ROOT / mcfg["train_file"]
             if not forget_file.exists():
@@ -703,10 +825,19 @@ def main() -> None:
             ]
             if args.max_samples is not None:
                 cmd.extend(["--max-samples", str(args.max_samples)])
+            # NPO holds fp32 model + AdamW(foreach=False) + bf16 ref_model
+            need_gb = slot.base.params_b * 17.5 + 2.5
         else:
             raise ValueError(f"Unknown posthoc_kind: {kind}")
         print(f"  [1/4 POSTHOC:{kind}] {' '.join(cmd)}", flush=True)
-        subprocess.run(cmd, cwd=str(REPO_ROOT), check=True)
+        run_with_oom_retry(
+            cmd,
+            cwd=str(REPO_ROOT),
+            needed_vram_gb=need_gb,
+            max_retries=args.oom_max_retries,
+            wait_sec=args.oom_wait_sec,
+            vram_wait_enabled=not args.no_vram_wait,
+        )
 
     def run_three_detectors_and_save(
         method: str,
@@ -755,7 +886,15 @@ def main() -> None:
             if args.overwrite:
                 worker_cmd.append("--overwrite")
             print(f"  [2/4 WM-BASIN] isolated worker (gpu_util={eff_gpu_util})", flush=True)
-            subprocess.run(worker_cmd, cwd=str(REPO_ROOT), check=True)
+            vllm_need_gb = max(12.0, slot.base.params_b * 2.5 + 10.0)
+            run_with_oom_retry(
+                worker_cmd,
+                cwd=str(REPO_ROOT),
+                needed_vram_gb=vllm_need_gb,
+                max_retries=args.oom_max_retries,
+                wait_sec=args.oom_wait_sec,
+                vram_wait_enabled=not args.no_vram_wait,
+            )
         else:
             print(f"  [2/4 WM-BASIN] reusing cached {wm_score_path.name}", flush=True)
 
@@ -777,7 +916,15 @@ def main() -> None:
                 "--batch-size", "16",
             ]
             print("  [3/4 OPEN-WEIGHT] isolated worker (orig. 512 + train 512)...", flush=True)
-            subprocess.run(ow_cmd, cwd=str(REPO_ROOT), check=True)
+            ow_need_gb = max(6.0, slot.base.params_b * 2.5 + 4.0)
+            run_with_oom_retry(
+                ow_cmd,
+                cwd=str(REPO_ROOT),
+                needed_vram_gb=ow_need_gb,
+                max_retries=args.oom_max_retries,
+                wait_sec=args.oom_wait_sec,
+                vram_wait_enabled=not args.no_vram_wait,
+            )
         else:
             print(f"  [3/4 OPEN-WEIGHT] reusing cached {ow_score_path.name}", flush=True)
 
