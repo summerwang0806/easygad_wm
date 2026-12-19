@@ -211,19 +211,23 @@ sys.exit(cli_evaluate())
 # ------------------------------------------------------------------------------
 if has_stage "nll"; then
   echo "=== [Stage 1] Stratified Clean NLL (Base + Clean SFT + Methods) ==="
-  NLL_ARGS=()
-  for m in ${MODELS}; do
-    CKPT="$(resolve_model_path "${m}")"
-    if [ -f "${CKPT}/config.json" ]; then
-      NLL_ARGS+=("${m}=${CKPT}")
-    else
-      echo "[WARN] Skipping missing checkpoint in NLL: ${m} -> ${CKPT}"
-    fi
-  done
-  run_gpu_guarded "${STUDENT_GPU}" 4 python warmup_debias/11_matched_distillation/diag_stratified_nll.py \
-    --models "${NLL_ARGS[@]}" \
-    --batch-size 8 \
-    --out-dir "${AUDIT_DIR}/nll"
+  if [ "${OVERWRITE}" != "1" ] && [ -f "${AUDIT_DIR}/nll/stratified_nll_results.json" ]; then
+    echo "--- [nll SKIP] ${AUDIT_DIR}/nll/stratified_nll_results.json exists ---"
+  else
+    NLL_ARGS=()
+    for m in ${MODELS}; do
+      CKPT="$(resolve_model_path "${m}")"
+      if [ -f "${CKPT}/config.json" ]; then
+        NLL_ARGS+=("${m}=${CKPT}")
+      else
+        echo "[WARN] Skipping missing checkpoint in NLL: ${m} -> ${CKPT}"
+      fi
+    done
+    run_gpu_guarded "${STUDENT_GPU}" 4 python warmup_debias/11_matched_distillation/diag_stratified_nll.py \
+      --models "${NLL_ARGS[@]}" \
+      --batch-size 8 \
+      --out-dir "${AUDIT_DIR}/nll"
+  fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -290,9 +294,24 @@ if has_stage "dolly_ppl"; then
         else
           PPL_FLAGS+=(--ppl-model "${PPL_MODEL}" --ppl-generation-tokenizer "${BASE_MODEL}")
         fi
+        SCORE_INPUT_JSONL="${OUT_JSONL}"
+        if head -n 1 "${OUT_JSONL}" | grep -q '"label"[[:space:]]*:[[:space:]]*"clean"'; then
+          SCORE_INPUT_JSONL="${M_DIR}/${m}_dolly_test_kgwlabel.jsonl"
+          python -c "
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, 'r', encoding='utf-8') as fin, open(dst, 'w', encoding='utf-8') as fout:
+    for line in fin:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        row['label'] = 'kgw'
+        fout.write(json.dumps(row, ensure_ascii=False) + '\n')
+" "${OUT_JSONL}" "${SCORE_INPUT_JSONL}"
+        fi
         echo "--- [dolly_ppl SCORE] ${m} ---"
         run_gpu_guarded "${STUDENT_GPU}" "${PPL_MIN_GB}" python wm_test/evaluate_compare_metrics.py \
-          --kgw-file "${OUT_JSONL}" \
+          --kgw-file "${SCORE_INPUT_JSONL}" \
           --clean-file "${BASE_JSONL}" \
           --tokenizer "${TEACHER_MODEL}" \
           --output "${OUT_MD}" \
