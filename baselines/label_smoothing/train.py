@@ -98,7 +98,7 @@ def main() -> None:
         total_steps = min(total_steps, args.max_steps)
     warmup_steps = int(total_steps * args.warmup_ratio)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
 
     print(
         f"[baseline:label_smoothing] eps={args.label_smoothing}, samples={len(ds)}, "

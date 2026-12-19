@@ -919,6 +919,14 @@ def main(argv=None, *, input_jsonl=None, reference_file=None, results_dir=None, 
          description=None) -> int:
     parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument("--input-file", type=Path, default=INPUT_JSONL if input_jsonl is None else input_jsonl)
+    parser.add_argument("--reference-file", type=Path, default=Path(REFERENCE_JSONL if reference_file is None else reference_file),
+                        help="Fixed reference JSONL/Parquet for pairwise preference comparison")
+    parser.add_argument("--results-dir", type=Path, default=Path(RESULTS_DIR if results_dir is None else results_dir),
+                        help="Cache and run archive directory")
+    parser.add_argument("--history-file", type=Path, default=Path(HISTORY_FILE if history_file is None else history_file),
+                        help="Markdown history file to append results to")
+    parser.add_argument("--judge-model-path", type=Path, default=JUDGE_MODEL,
+                        help="Local LLM judge model directory (default: /shared/public_models/Qwen3-32B)")
     parser.add_argument("--check-only", action="store_true", help="Validate data and print GPU plan without inference or result writes")
     parser.add_argument("--summary-only", action="store_true", help="Append a summary using existing cache only; no GPU/model loading")
     parser.add_argument("--limit", type=int, default=None, help="Optional first-N smoke test; full run reuses these judgments")
@@ -926,13 +934,11 @@ def main(argv=None, *, input_jsonl=None, reference_file=None, results_dir=None, 
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
     path = args.input_file if args.input_file.is_absolute() else ROOT / args.input_file
-    reference_path = Path(REFERENCE_JSONL if reference_file is None else reference_file)
-    reference_path = reference_path if reference_path.is_absolute() else ROOT / reference_path
-    output_path = Path(RESULTS_DIR if results_dir is None else results_dir)
-    output_path = output_path if output_path.is_absolute() else ROOT / output_path
-    history_path = Path(HISTORY_FILE if history_file is None else history_file)
-    history_path = history_path if history_path.is_absolute() else ROOT / history_path
-    config = JudgeConfig()
+    reference_path = args.reference_file if args.reference_file.is_absolute() else ROOT / args.reference_file
+    output_path = args.results_dir if args.results_dir.is_absolute() else ROOT / args.results_dir
+    history_path = args.history_file if args.history_file.is_absolute() else ROOT / args.history_file
+    judge_path = args.judge_model_path if args.judge_model_path.is_absolute() else ROOT / args.judge_model_path
+    config = JudgeConfig(model_path=judge_path)
     if args.check_only:
         ids = align_answers(load_answers(path), load_answers(reference_path))
         print(f"Data aligned: {len(ids)} IDs. Fixed reference: {reference_path}")
