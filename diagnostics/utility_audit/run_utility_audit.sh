@@ -306,6 +306,7 @@ with open(src, 'r', encoding='utf-8') as fin, open(dst, 'w', encoding='utf-8') a
             continue
         row = json.loads(line)
         row['label'] = 'kgw'
+        row['is_watermarked'] = True
         fout.write(json.dumps(row, ensure_ascii=False) + '\n')
 " "${OUT_JSONL}" "${SCORE_INPUT_JSONL}"
         fi
