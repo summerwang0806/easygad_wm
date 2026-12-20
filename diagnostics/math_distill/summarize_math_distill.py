@@ -67,10 +67,13 @@ def build_summary(out_dir: Path, models: list[str]) -> dict[str, Any]:
             except Exception:
                 wm = {}
 
-        ow_orig = wm.get("ow_orig", {}) if isinstance(wm.get("ow_orig"), dict) else {}
-        ow_train = wm.get("ow_train", {}) if isinstance(wm.get("ow_train"), dict) else {}
-        bb = wm.get("blackbox", {}) if isinstance(wm.get("blackbox"), dict) else {}
-        cnll = wm.get("clean_nll", {}) if isinstance(wm.get("clean_nll"), dict) else {}
+        ow = wm.get("open_weight", {}) if isinstance(wm.get("open_weight"), dict) else {}
+        ow_orig = ow.get("orig", {}) if isinstance(ow.get("orig"), dict) else {}
+        ow_train = ow.get("train", {}) if isinstance(ow.get("train"), dict) else {}
+        bb = wm.get("blackbox_dolly", {}) if isinstance(wm.get("blackbox_dolly"), dict) else {}
+        bb_full = bb.get("bb_full_kgw", {}) if isinstance(bb.get("bb_full_kgw"), dict) else {}
+        bb_sander = bb.get("bb_sander_filtered", {}) if isinstance(bb.get("bb_sander_filtered"), dict) else {}
+        cnll = wm.get("clean_val_nll", {}) if isinstance(wm.get("clean_val_nll"), dict) else {}
 
         def _bm(name: str, key: str) -> float | None:
             return _num(benches.get(name, {}).get(key))
@@ -81,11 +84,11 @@ def build_summary(out_dir: Path, models: list[str]) -> dict[str, Any]:
             "gsm8k": _bm("gsm8k", "numeric_acc"),
             "svamp": _bm("svamp", "numeric_acc"),
             "math500": _bm("math500", "numeric_acc"),
-            "ow_orig_z": _num(ow_orig.get("z_score")),
+            "ow_orig_z": _num(ow_orig.get("center_z")),
             "ow_orig_tpr5": _num(ow_orig.get("tpr_at_5pct")),
-            "ow_train_z": _num(ow_train.get("z_score")),
-            "bb_full_z": _num(bb.get("full_z_score")),
-            "bb_sander_z": _num(bb.get("sander_z_score")),
+            "ow_train_z": _num(ow_train.get("center_z")),
+            "bb_full_z": _num(bb_full.get("z_score")),
+            "bb_sander_z": _num(bb_sander.get("z_score")),
             "clean_nll": _num(cnll.get("overall_nll")),
             "severe_rep_pct": _num(bb.get("severe_rep_pct")),
         })

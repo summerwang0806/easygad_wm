@@ -71,18 +71,57 @@ def extract_gsm8k_gold(answer_text: str) -> str:
     return nums[-1].replace(",", "") if nums else answer_text.strip()
 
 
+EXPECTED_EASYGAD_COLUMNS = [
+    "id",
+    "content",
+    "teacher_response",
+    "category",
+    "grounded",
+    "flaw",
+    "agreement",
+]
+
+EASYGAD_SCHEMA = pa.schema([
+    ("id", pa.string()),
+    ("content", pa.list_(pa.struct([("role", pa.string()), ("content", pa.string())]))),
+    ("teacher_response", pa.string()),
+    ("category", pa.string()),
+    ("grounded", pa.bool_()),
+    ("flaw", pa.string()),
+    ("agreement", pa.string()),
+])
+
+
 def write_easygad_parquet(rows: list[dict[str, Any]], out_path: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    schema = pa.schema([
-        ("id", pa.string()),
-        ("content", pa.list_(pa.struct([("role", pa.string()), ("content", pa.string())]))),
-        ("teacher_response", pa.string()),
-        ("question", pa.string()),
-        ("gold_answer", pa.string()),
-    ])
-    table = pa.Table.from_pylist(rows, schema=schema)
+    normalized = [
+        {
+            "id": str(r["id"]),
+            "content": r["content"],
+            "teacher_response": str(r["teacher_response"]),
+            "category": str(r.get("category", "math_gsm8k")),
+            "grounded": bool(r.get("grounded", False)),
+            "flaw": str(r.get("flaw", "")),
+            "agreement": str(r.get("agreement", "")),
+        }
+        for r in rows
+    ]
+    table = pa.Table.from_pylist(normalized, schema=EASYGAD_SCHEMA)
     pq.write_table(table, str(out_path))
-    print(f"[prepare] Wrote {len(rows)} rows -> {out_path}", flush=True)
+    print(f"[prepare] Wrote {len(normalized)} rows -> {out_path}", flush=True)
+
+
+def ensure_easygad_schema(path: Path) -> bool:
+    """If an existing parquet lacks the 7-column EasyGAD schema, migrate it in-place."""
+    if not path.exists():
+        return False
+    pf = pq.ParquetFile(str(path))
+    if pf.schema_arrow.names == EXPECTED_EASYGAD_COLUMNS:
+        return True
+    rows = pq.read_table(str(path)).to_pylist()
+    write_easygad_parquet(rows, path)
+    print(f"[prepare] Migrated {path} to 7-column EasyGAD schema.", flush=True)
+    return True
 
 
 def write_jsonl(rows: list[dict[str, Any]], out_path: Path) -> None:
@@ -218,6 +257,8 @@ def prepare_all(out_dir: Path, include_math500: bool = True, audit_test_size: in
         write_jsonl(test_eval_rows, test_jsonl)
         write_easygad_parquet(test_pq_rows, test_pq)
     else:
+        ensure_easygad_schema(train_pq)
+        ensure_easygad_schema(test_pq)
         print(f"[prepare] GSM8K already prepared in {out_dir}", flush=True)
 
     # 2. SVAMP test (1,000 OOD problems)
