@@ -185,7 +185,12 @@ def parse_squad_for_model(squad_results_dir: Path, model_name: str) -> dict[str,
     for d in sorted(squad_results_dir.iterdir()):
         if not d.is_dir():
             continue
-        if d.name == model_name or d.name.startswith(f"{model_name}-") or d.name.startswith(f"{model_name}_"):
+        if (
+            d.name == model_name
+            or d.name.startswith(f"{model_name}.")
+            or d.name.startswith(f"{model_name}-")
+            or d.name.startswith(f"{model_name}_")
+        ):
             candidates.extend(sorted(d.rglob("summary.json")))
     if not candidates:
         return {}
