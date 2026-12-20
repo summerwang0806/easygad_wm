@@ -61,7 +61,11 @@ TEACHER_MODEL="${TEACHER_MODEL:-/app/public_models/Qwen2.5-14B-Instruct}"
 STUDENT_MODEL="${STUDENT_MODEL:-/app/public_models/Qwen2.5-0.5B}"
 SRC_TRAIN="${SRC_TRAIN:-data/dolly15k_qwen2_5_14b_clean_train.parquet}"
 SRC_TEST="${SRC_TEST:-data/dolly15k_qwen2_5_14b_clean_test.parquet}"
+N1_TRAIN="${N1_TRAIN:-data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet}"
+N1_TEST="${N1_TEST:-data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtest.parquet}"
 CLEAN_CTRL_CKPT="${CLEAN_CTRL_CKPT:-checkpoints/unified_sft/sft_u_clean_s42/hf_model}"
+N1_VANILLA_CKPT="${N1_VANILLA_CKPT:-checkpoints/unified_sft/sft_u_vanilla_s42/hf_model}"
+N1_MATCHED_P1_CKPT="${N1_MATCHED_P1_CKPT:-checkpoints/warmup_debias_matched/wd_11_matched_m2_b16_p256_k4_s42/hf_model}"
 
 SEEDING_SCHEME="${SEEDING_SCHEME:-concat}"
 GAMMA="${GAMMA:-0.5}"
@@ -147,12 +151,32 @@ gen_ngram_dataset() {
   fi
 }
 
+ngram_train_pq() {
+  local N="$1"
+  if [ "${N}" = "1" ]; then
+    echo "${N1_TRAIN}"
+  else
+    echo "data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_train.parquet"
+  fi
+}
+
+ngram_test_pq() {
+  local N="$1"
+  if [ "${N}" = "1" ]; then
+    echo "${N1_TEST}"
+  else
+    echo "data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_test.parquet"
+  fi
+}
+
 eval_ngram_model() {
   local N="$1"
   local MODEL_NAME="$2"
   local MODEL_PATH="$3"
-  local TRAIN_PQ="data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_train.parquet"
-  local TEST_PQ="data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_test.parquet"
+  local TRAIN_PQ
+  local TEST_PQ
+  TRAIN_PQ="$(ngram_train_pq "${N}")"
+  TEST_PQ="$(ngram_test_pq "${N}")"
   local EXTRA=()
   [ "${SKIP_LMEVAL}" = "1" ] && EXTRA+=(--skip-lmeval)
   [ "${OVERWRITE_EVAL}" = "1" ] && EXTRA+=(--overwrite)
@@ -179,7 +203,8 @@ eval_ngram_model() {
 train_vanilla_ngram() {
   local N="$1"
   local MODEL_NAME="$2"
-  local TRAIN_PQ="data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_train.parquet"
+  local TRAIN_PQ
+  TRAIN_PQ="$(ngram_train_pq "${N}")"
   local RUN_DIR="${CKPT_ROOT}/${MODEL_NAME}"
   local HF_DIR="${RUN_DIR}/hf_model"
 
@@ -212,7 +237,8 @@ train_matched_ngram() {
   local BSZ="$4"
   local POOL="$5"
   local LR="$6"
-  local TRAIN_PQ="data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_train.parquet"
+  local TRAIN_PQ
+  TRAIN_PQ="$(ngram_train_pq "${N}")"
   local RUN_DIR="${CKPT_ROOT}/${MODEL_NAME}"
   local HF_DIR="${RUN_DIR}/hf_model"
 
@@ -236,6 +262,80 @@ train_matched_ngram() {
       --match-pool-size "${POOL}" \
       --prefix-len "${PREFIX_LEN}" \
       --stop-weight 1.0 \
+      --seed "${SEED}"
+  fi
+  [ -f "${RUN_DIR}/train_summary.json" ] && mkdir -p "${OUT_DIR}/n${N}/${MODEL_NAME}" && cp "${RUN_DIR}/train_summary.json" "${OUT_DIR}/n${N}/${MODEL_NAME}/train_summary.json"
+  eval_ngram_model "${N}" "${MODEL_NAME}" "${HF_DIR}"
+}
+
+train_ls_ngram() {
+  local N="$1"
+  local MODEL_NAME="$2"
+  local TRAIN_PQ
+  TRAIN_PQ="$(ngram_train_pq "${N}")"
+  local RUN_DIR="${CKPT_ROOT}/${MODEL_NAME}"
+  local HF_DIR="${RUN_DIR}/hf_model"
+
+  if [ -f "${HF_DIR}/config.json" ] && [ "${OVERWRITE_TRAIN}" != "1" ]; then
+    echo "--- [TRAIN SKIP] ${MODEL_NAME} ---"
+  else
+    echo "--- [TRAIN LABEL SMOOTHING n=${N}] ${MODEL_NAME} ---"
+    python baselines/label_smoothing/train.py \
+      --model-path "${STUDENT_MODEL}" \
+      --train-file "${TRAIN_PQ}" \
+      --output-dir "${RUN_DIR}" \
+      --epochs 1 \
+      --batch-size 8 \
+      --micro-batch-size "${MICRO_BS}" \
+      --lr 1e-6 \
+      --weight-decay 0.01 \
+      --grad-clip 0.2 \
+      --warmup-ratio 0.03 \
+      --lr-schedule constant \
+      --label-smoothing 0.1 \
+      --seed "${SEED}"
+  fi
+  [ -f "${RUN_DIR}/train_summary.json" ] && mkdir -p "${OUT_DIR}/n${N}/${MODEL_NAME}" && cp "${RUN_DIR}/train_summary.json" "${OUT_DIR}/n${N}/${MODEL_NAME}/train_summary.json"
+  eval_ngram_model "${N}" "${MODEL_NAME}" "${HF_DIR}"
+}
+
+train_up_dipper_ngram() {
+  local N="$1"
+  local MODEL_NAME="$2"
+  local TRAIN_PQ
+  TRAIN_PQ="$(ngram_train_pq "${N}")"
+  local UP_PQ="data/dolly15k_qwen2_5_14b_kgw_${SEEDING_SCHEME}_n${N}_gamma${GAMMA}_delta${DELTA}_up_dipper_train.parquet"
+  local RUN_DIR="${CKPT_ROOT}/${MODEL_NAME}"
+  local HF_DIR="${RUN_DIR}/hf_model"
+
+  if [ -f "${UP_PQ}" ]; then
+    echo "--- [UP DIPPER PARAPHRASE SKIP] ${UP_PQ} exists ---"
+  else
+    echo "--- [UP DIPPER PARAPHRASE n=${N}] ${TRAIN_PQ} -> ${UP_PQ} ---"
+    python baseline_acl/paraphrase_up.py \
+      --input "${TRAIN_PQ}" \
+      --output "${UP_PQ}" \
+      --num-gpus 1 \
+      --dtype bfloat16 \
+      --seed "${SEED}"
+  fi
+
+  if [ -f "${HF_DIR}/config.json" ] && [ "${OVERWRITE_TRAIN}" != "1" ]; then
+    echo "--- [TRAIN SKIP] ${MODEL_NAME} ---"
+  else
+    echo "--- [TRAIN UP-DIPPER SFT n=${N}] ${MODEL_NAME} ---"
+    python warmup_debias/01_vanilla_sft_ctrl/train.py \
+      --model-path "${STUDENT_MODEL}" \
+      --train-file "${UP_PQ}" \
+      --output-dir "${RUN_DIR}" \
+      --epochs 1 \
+      --batch-size 8 \
+      --micro-batch-size "${MICRO_BS}" \
+      --lr 1e-6 \
+      --weight-decay 0.01 \
+      --grad-clip 0.2 \
+      --warmup-ratio 0.03 \
+      --lr-schedule constant \
       --seed "${SEED}"
   fi
   [ -f "${RUN_DIR}/train_summary.json" ] && mkdir -p "${OUT_DIR}/n${N}/${MODEL_NAME}" && cp "${RUN_DIR}/train_summary.json" "${OUT_DIR}/n${N}/${MODEL_NAME}/train_summary.json"
@@ -289,6 +389,60 @@ if has_stage "train_n3"; then
   train_matched_ngram 3 "n3_matched_p1_b8_p0_s${SEED}" 1 8 0 1e-6
   train_matched_ngram 3 "n3_matched_p2_b16_p1024_s${SEED}" 2 16 1024 1.5e-6
   train_matched_ngram 3 "n3_matched_p3_b16_p2048_s${SEED}" 3 16 2048 1.5e-6
+fi
+
+# Stage 5b: Universal n-agnostic Matched (p=3, B=16, Pool=2048) across n=1, 2, 3
+# Proves a SINGLE fixed configuration (zero knowledge of teacher's n) cancels all n <= 3!
+if has_stage "universal_p3"; then
+  echo "=== [STAGE UNIVERSAL_P3] Single Fixed n-Agnostic Matched (p=3, B=16, P=2048) on n=1, 2, 3 ==="
+  # n=1 reference baselines under identical eval_ngram_radioactivity protocol (reuses existing checkpoints)
+  if [ -f "${CLEAN_CTRL_CKPT}/config.json" ]; then
+    eval_ngram_model 1 "clean_ctrl_on_n1_s${SEED}" "${CLEAN_CTRL_CKPT}"
+  fi
+  if [ -f "${N1_VANILLA_CKPT}/config.json" ]; then
+    eval_ngram_model 1 "n1_vanilla_b8_s${SEED}" "${N1_VANILLA_CKPT}"
+  else
+    train_vanilla_ngram 1 "n1_vanilla_b8_s${SEED}"
+  fi
+  if [ -f "${N1_MATCHED_P1_CKPT}/config.json" ]; then
+    eval_ngram_model 1 "n1_matched_p1_m2_s${SEED}" "${N1_MATCHED_P1_CKPT}"
+  fi
+  # Universal p=3 on n=1, n=2, (and n=3 if not already done)
+  train_matched_ngram 1 "n1_matched_p3_b16_p2048_s${SEED}" 3 16 2048 1.5e-6
+  train_matched_ngram 2 "n2_matched_p3_b16_p2048_s${SEED}" 3 16 2048 1.5e-6
+  train_matched_ngram 3 "n3_matched_p3_b16_p2048_s${SEED}" 3 16 2048 1.5e-6
+fi
+
+# Stage 5c: Label Smoothing (eps=0.1) baseline on n=2 and n=3 (~20 min total)
+if has_stage "ls_n23"; then
+  echo "=== [STAGE LS_N23] Label Smoothing (eps=0.1) Baseline on KGW n=2, 3 ==="
+  train_ls_ngram 2 "n2_ls_eps0.1_b8_s${SEED}"
+  train_ls_ngram 3 "n3_ls_eps0.1_b8_s${SEED}"
+fi
+
+# Stage 5d: UP (DIPPER) baseline on n=2 and n=3 (paraphrase + Vanilla SFT + eval)
+if has_stage "up_n23"; then
+  echo "=== [STAGE UP_N23] UP (DIPPER) Baseline on KGW n=2, 3 ==="
+  train_up_dipper_ngram 2 "n2_up_dipper_b8_s${SEED}"
+  train_up_dipper_ngram 3 "n3_up_dipper_b8_s${SEED}"
+fi
+
+# Stage 5e: Parameter-Space Weight Displacement (Move Along w) & Unified-Radius Basin Geometry (~15 min)
+if has_stage "basin_geom"; then
+  echo "=== [STAGE BASIN_GEOM] n=2, 3 Weight-Space Move & Unified-Radius Basin Scan ==="
+  python warmup_debias/11_matched_distillation/eval_ngram_basin_geometry.py --self-test
+  python warmup_debias/11_matched_distillation/eval_ngram_basin_geometry.py \
+    --ns 2 3 \
+    --base-model "${STUDENT_MODEL}" \
+    --teacher-model "${TEACHER_MODEL}" \
+    --clean-ckpt "${CLEAN_CTRL_CKPT}" \
+    --ckpt-root "${CKPT_ROOT}" \
+    --out-dir "${OUT_DIR}" \
+    --seeding-scheme "${SEEDING_SCHEME}" \
+    --gamma "${GAMMA}" \
+    --delta "${DELTA}" \
+    --hash-key "${HASH_KEY}" \
+    --seed "${SEED}"
 fi
 
 # Stage 6: Summary

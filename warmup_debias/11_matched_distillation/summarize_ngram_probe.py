@@ -26,20 +26,32 @@ def _fmt(v: Any, spec: str = ".2f", suffix: str = "") -> str:
 
 
 def _model_specs_for_n(n: int, seed: int) -> list[tuple[str, str]]:
+    if n == 1:
+        return [
+            ("Clean SFT (Neg Ctrl)", f"clean_ctrl_on_n1_s{seed}"),
+            ("Vanilla SFT (n=1)", f"n1_vanilla_b8_s{seed}"),
+            ("Matched p=1 + M2 (B16, P256, K4)", f"n1_matched_p1_m2_s{seed}"),
+            ("Matched p=3 [Universal], B16, P2048", f"n1_matched_p3_b16_p2048_s{seed}"),
+        ]
     if n == 2:
         return [
             ("Clean SFT (Neg Ctrl)", f"clean_ctrl_on_n2_s{seed}"),
             ("Vanilla SFT (n=2)", f"n2_vanilla_b8_s{seed}"),
+            ("Label Smoothing (eps=0.1)", f"n2_ls_eps0.1_b8_s{seed}"),
+            ("UP (DIPPER)", f"n2_up_dipper_b8_s{seed}"),
             ("Matched p=1 [Mismatch]", f"n2_matched_p1_b8_p0_s{seed}"),
             ("Matched p=2, B8, P0", f"n2_matched_p2_b8_p0_s{seed}"),
             ("Matched p=2, B16, P1024", f"n2_matched_p2_b16_p1024_s{seed}"),
+            ("Matched p=3 [Universal], B16, P2048", f"n2_matched_p3_b16_p2048_s{seed}"),
         ]
     return [
         ("Clean SFT (Neg Ctrl)", f"clean_ctrl_on_n3_s{seed}"),
         ("Vanilla SFT (n=3)", f"n3_vanilla_b8_s{seed}"),
+        ("Label Smoothing (eps=0.1)", f"n3_ls_eps0.1_b8_s{seed}"),
+        ("UP (DIPPER)", f"n3_up_dipper_b8_s{seed}"),
         ("Matched p=1 [Mismatch]", f"n3_matched_p1_b8_p0_s{seed}"),
         ("Matched p=2 [Partial]", f"n3_matched_p2_b16_p1024_s{seed}"),
-        ("Matched p=3, B16, P2048", f"n3_matched_p3_b16_p2048_s{seed}"),
+        ("Matched p=3 [Universal], B16, P2048", f"n3_matched_p3_b16_p2048_s{seed}"),
     ]
 
 
@@ -62,7 +74,7 @@ def main() -> None:
     lines.append("")
 
     all_payload: dict[str, Any] = {}
-    for n in (2, 3):
+    for n in (1, 2, 3):
         sub = args.out_dir / f"n{n}"
         rows: list[dict[str, Any]] = []
         for label, mname in _model_specs_for_n(n, args.seed):
@@ -100,7 +112,8 @@ def main() -> None:
             )
         all_payload[f"n{n}"] = rows
 
-        lines.append(f"## KGW $n={n}$ (`concat_{n}`, $\\gamma=0.5, \\delta=3.0$)")
+        scheme_tag = "simple_1" if n == 1 else f"concat_{n}"
+        lines.append(f"## KGW $n={n}$ (`{scheme_tag}`, $\\gamma=0.5, \\delta=3.0$)")
         lines.append("")
         lines.append("| 模型 | 覆盖率 | OW-Orig z ↓ | OW-Orig TPR@5% ↓ | OW-Train z ↓ | BB Full z ↓ | BB Sander z ↓ | ROUGE-L (14B) ↑ | 4-Task Avg ↑ | Clean NLL ↓ | Q1 NLL ↓ | 严重重复 ↓ |")
         lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
@@ -114,6 +127,25 @@ def main() -> None:
                 f"| {_fmt(r['severe_rep_pct'], '.1f', '%')} |"
             )
         lines.append("")
+
+    # Dedicated Universal n-Agnostic (p=3) summary table across n=1,2,3
+    lines.append("## Universal $n$-Agnostic `Matched (p=3, B=16, P=2048)` 横跨 $n \\in \\{1, 2, 3\\}$ 汇总")
+    lines.append("")
+    lines.append("| 教师水印 $n$ | 覆盖率 | Vanilla OW-Orig z | **Universal p=3 OW-Orig z (TPR@5%)** | Vanilla OW-Train z | **Universal p=3 OW-Train z** | Vanilla BB Full z | **Universal p=3 BB Full z** | ROUGE-L | 4-Task Avg | 严重重复 |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for n in (1, 2, 3):
+        rows_n = all_payload[f"n{n}"]
+        van = next((x for x in rows_n if "Vanilla" in x["label"]), {})
+        uni = next((x for x in rows_n if "Universal" in x["label"]), {})
+        ow_u = f"{_fmt(uni.get('ow_orig_z'), '+.2f')} ({_fmt(uni.get('ow_orig_tpr5'), '.1f', '%')})"
+        lines.append(
+            f"| KGW $n={n}$ | {_fmt(uni.get('coverage_pct'), '.2f', '%')} "
+            f"| {_fmt(van.get('ow_orig_z'), '+.2f')} | **{ow_u}** "
+            f"| {_fmt(van.get('ow_train_z'), '+.2f')} | **{_fmt(uni.get('ow_train_z'), '+.2f')}** "
+            f"| {_fmt(van.get('bb_full_z'), '+.2f')} | **{_fmt(uni.get('bb_full_z'), '+.2f')}** "
+            f"| {_fmt(uni.get('rouge_14b'), '.4f')} | {_fmt(uni.get('avg4'), '.2f')} | {_fmt(uni.get('severe_rep_pct'), '.1f', '%')} |"
+        )
+    lines.append("")
 
     out_md = args.out_dir / "NGRAM_SUMMARY.md"
     out_json = args.out_dir / "ngram_summary.json"

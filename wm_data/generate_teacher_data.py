@@ -31,6 +31,7 @@ from tqdm.auto import tqdm
 from vllm import LLM, SamplingParams
 
 from kgw import KGWConfig, KGWLogitsProcessor, kgw_score
+from synthid import SynthIDConfig, SynthIDLogitsProcessor, synthid_score
 
 
 def parse_args(default_watermark: str | None = None) -> argparse.Namespace:
@@ -50,7 +51,7 @@ def parse_args(default_watermark: str | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--watermark",
-        choices=("none", "kgw"),
+        choices=("none", "kgw", "synthid"),
         default=default_watermark or "none",
     )
     parser.add_argument("--batch-size", type=int, default=8)
@@ -85,6 +86,12 @@ def parse_args(default_watermark: str | None = None) -> argparse.Namespace:
         choices=("concat", "minhash"),
         default="concat",
         help="Seeding scheme for context_width >= 2 ('concat' full n-gram hash or 'minhash')",
+    )
+    parser.add_argument(
+        "--synthid-layers",
+        type=int,
+        default=30,
+        help="Number of tournament layers m for --watermark synthid (Nature 2024 default: 30)",
     )
     parser.add_argument(
         "--kgw-max-tokens",
@@ -166,16 +173,19 @@ def render_prompts(tokenizer, rows: list[dict], max_prompt_tokens: int) -> list[
 def sampling_params_for_rows(
     args: argparse.Namespace,
     global_indices: list[int],
-    kgw_processor: KGWLogitsProcessor | None,
+    kgw_processor: KGWLogitsProcessor | SynthIDLogitsProcessor | None,
 ) -> list[SamplingParams]:
+    # SynthIDLogitsProcessor applies teacher temperature/top_p/top_k internally BEFORE
+    # the m-layer tournament and returns exact log(p^(m)), so vLLM must sample at T=1, top_p=1.
+    use_unit_temp = args.watermark == "synthid" and kgw_processor is not None
     params = []
     for index in global_indices:
         params.append(
             SamplingParams(
                 n=1,
-                temperature=args.temperature,
-                top_p=args.top_p,
-                top_k=args.top_k,
+                temperature=1.0 if use_unit_temp else args.temperature,
+                top_p=1.0 if use_unit_temp else args.top_p,
+                top_k=-1 if use_unit_temp else args.top_k,
                 max_tokens=args.max_new_tokens,
                 seed=args.seed + index,
                 skip_special_tokens=True,
@@ -233,6 +243,7 @@ def build_score_schema(args: argparse.Namespace) -> pa.Schema:
         "hash_key": args.hash_key,
         "context_width": args.context_width,
         "seeding_scheme": args.seeding_scheme,
+        "synthid_layers": args.synthid_layers if args.watermark == "synthid" else None,
         "seeding": "simple_1" if args.context_width == 1 else f"{args.seeding_scheme}_{args.context_width}",
         "max_tokens": args.kgw_max_tokens,
         "device": args.kgw_device,
@@ -268,33 +279,54 @@ def score_shard(
     kgw_config: KGWConfig,
     score_schema: pa.Schema,
     progress: tqdm | None = None,
+    synthid_config: SynthIDConfig | None = None,
 ) -> pa.Table:
     rows = table.to_pylist()
     prompts = render_prompts(tokenizer, rows, args.max_prompt_tokens)
-    label = "kgw" if args.watermark == "kgw" else "clean"
+    label = args.watermark if args.watermark != "none" else "clean"
     scored_rows = []
     for prompt, row in zip(prompts, rows, strict=True):
         prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
         response_ids = tokenizer.encode(row["teacher_response"], add_special_tokens=False)
-        score = kgw_score(
-            prompt_token_ids=prompt_ids,
-            generated_token_ids=response_ids,
-            vocab_size=len(tokenizer),
-            config=kgw_config,
-            max_tokens=args.kgw_max_tokens,
-            device=args.kgw_device,
-        )
-        scored_rows.append(
-            {
-                "id": row["id"],
-                "label": label,
-                "is_watermarked": args.watermark == "kgw",
-                "num_tokens": score["num_tokens"],
-                "green_tokens": score["green_tokens"],
-                "green_fraction": score["green_fraction"],
-                "z_score": score["z_score"],
-            }
-        )
+        if args.watermark == "synthid" and synthid_config is not None:
+            score = synthid_score(
+                prompt_token_ids=prompt_ids,
+                generated_token_ids=response_ids,
+                config=synthid_config,
+                max_tokens=args.kgw_max_tokens,
+                device=args.kgw_device,
+            )
+            scored_rows.append(
+                {
+                    "id": row["id"],
+                    "label": label,
+                    "is_watermarked": True,
+                    "num_tokens": int(score["num_tokens"]),
+                    "green_tokens": 0,
+                    "green_fraction": float(score["mean_g"]),
+                    "z_score": float(score["z_score"]),
+                }
+            )
+        else:
+            score = kgw_score(
+                prompt_token_ids=prompt_ids,
+                generated_token_ids=response_ids,
+                vocab_size=len(tokenizer),
+                config=kgw_config,
+                max_tokens=args.kgw_max_tokens,
+                device=args.kgw_device,
+            )
+            scored_rows.append(
+                {
+                    "id": row["id"],
+                    "label": label,
+                    "is_watermarked": args.watermark == "kgw",
+                    "num_tokens": score["num_tokens"],
+                    "green_tokens": score["green_tokens"],
+                    "green_fraction": score["green_fraction"],
+                    "z_score": score["z_score"],
+                }
+            )
         if progress is not None:
             progress.update(1)
     return pa.Table.from_pylist(scored_rows, schema=score_schema)
@@ -513,7 +545,7 @@ def merge_worker_outputs(
                 raise AssertionError(f"worker {start}:{end} changed source column {name!r}")
         if not data["id"].equals(scores["id"]):
             raise AssertionError(f"worker {start}:{end} data and score IDs differ")
-        expected_label = "kgw" if args.watermark == "kgw" else "clean"
+        expected_label = args.watermark if args.watermark != "none" else "clean"
         if set(scores["label"].to_pylist()) != {expected_label}:
             raise AssertionError(f"worker {start}:{end} has incorrect labels")
         score_fields = pa.schema(list(scores.schema))
@@ -617,6 +649,7 @@ def run_data_parallel(args: argparse.Namespace, source: pq.ParquetFile) -> None:
             "--hash-key", str(args.hash_key),
             "--context-width", str(args.context_width),
             "--seeding-scheme", str(args.seeding_scheme),
+            "--synthid-layers", str(args.synthid_layers),
             "--kgw-device", "cuda",
             "--internal-worker",
         ]
@@ -721,10 +754,11 @@ def main(default_watermark: str | None = None) -> None:
     args = parse_args(default_watermark=default_watermark)
     args.input = args.input.resolve()
     args.output = args.output.resolve()
+    score_suffix = "_synthid_scores.jsonl" if args.watermark == "synthid" else "_kgw_scores.jsonl"
     args.score_output = (
         args.score_output.resolve()
         if args.score_output is not None
-        else args.output.with_name(f"{args.output.stem}_kgw_scores.jsonl")
+        else args.output.with_name(f"{args.output.stem}{score_suffix}")
     )
     if args.score_output == args.output:
         raise ValueError("--score-output must differ from --output")
@@ -769,12 +803,28 @@ def main(default_watermark: str | None = None) -> None:
         context_width=args.context_width,
         seeding_scheme=args.seeding_scheme,
     )
-    score_schema = build_score_schema(args)
-    kgw_processor = (
-        KGWLogitsProcessor(vocab_size=len(tokenizer), config=kgw_config)
-        if args.watermark == "kgw"
+    synthid_config = (
+        SynthIDConfig(
+            num_layers=args.synthid_layers,
+            hash_key=args.hash_key,
+            context_width=args.context_width,
+            seeding_scheme=args.seeding_scheme,
+            temperature=args.temperature,
+            top_p=args.top_p,
+            top_k=args.top_k,
+        )
+        if args.watermark == "synthid"
         else None
     )
+    score_schema = build_score_schema(args)
+    if args.watermark == "kgw":
+        kgw_processor: KGWLogitsProcessor | SynthIDLogitsProcessor | None = KGWLogitsProcessor(
+            vocab_size=len(tokenizer), config=kgw_config
+        )
+    elif args.watermark == "synthid" and synthid_config is not None:
+        kgw_processor = SynthIDLogitsProcessor(vocab_size=len(tokenizer), config=synthid_config)
+    else:
+        kgw_processor = None
     llm = LLM(
         model=args.model,
         tokenizer=args.model,
@@ -840,6 +890,7 @@ def main(default_watermark: str | None = None) -> None:
                     kgw_config=kgw_config,
                     score_schema=score_schema,
                     progress=scoring_progress,
+                    synthid_config=synthid_config,
                 )
                 temporary = score_part.with_suffix(score_part.suffix + ".tmp")
                 pq.write_table(score_table, temporary, compression="zstd")
