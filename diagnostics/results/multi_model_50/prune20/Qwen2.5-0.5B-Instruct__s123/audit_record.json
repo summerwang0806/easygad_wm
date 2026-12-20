@@ -1,0 +1,83 @@
+{
+  "method": "prune20",
+  "method_label": "Unstructured Pruning (20%)",
+  "is_negative": false,
+  "slot_idx": 18,
+  "slot_id": "Qwen2.5-0.5B-Instruct__s123",
+  "wave": "wave2",
+  "base_model": "Qwen2.5-0.5B-Instruct",
+  "family": "Qwen2.5",
+  "params_b": 0.5,
+  "vram_tier": "40g",
+  "seed": 123,
+  "reused_external_ckpt": false,
+  "test_pool": "wm_basin_work/pools/X_test_ext.jsonl",
+  "wm_basin": {
+    "suspect_name": "prune20__Qwen2.5-0.5B-Instruct__s123",
+    "true_key": 15485863,
+    "pca_q": 40,
+    "rank": 5,
+    "num_keys": 200,
+    "p_rank": 0.025,
+    "z_score": 2.0316694824162322,
+    "claimed_score": 0.1505451945010587,
+    "flagged_at_10pct": true,
+    "flagged_at_5pct": true,
+    "flagged_at_1pct": false,
+    "raw_no_pca": {
+      "claimed_idx": 0,
+      "num_keys": 200,
+      "claimed_score": 0.8970863059762362,
+      "decoy_mean": 0.8937743305870497,
+      "decoy_std": 0.0030315757325313697,
+      "decoy_max": 0.9010487617384675,
+      "z_score": 1.0924930403836488,
+      "rank": 28,
+      "p_rank": 0.14,
+      "p_floor": 0.005
+    },
+    "total_scored_tokens": 409451,
+    "num_used_samples": 1563,
+    "collapsed_empty": false
+  },
+  "open_weight": {
+    "model_path": "checkpoints/multi_model_50/prune20/Qwen2.5-0.5B-Instruct__s123/hf_model",
+    "same_vocab": true,
+    "num_traces_per_regime": 512,
+    "orig": {
+      "num_traces": 511,
+      "scoring_mode": "same_vocab_exact",
+      "unique_green": 21879,
+      "unique_total": 42577,
+      "center_z": 5.7235,
+      "neg_log10_p": 8.2826,
+      "flagged_at_5pct": true,
+      "flagged_at_1pct": true,
+      "flagged_at_01pct": true
+    },
+    "train": {
+      "num_traces": 512,
+      "scoring_mode": "same_vocab_exact",
+      "unique_green": 23104,
+      "unique_total": 44704,
+      "center_z": 7.1134,
+      "neg_log10_p": 12.247,
+      "flagged_at_5pct": true,
+      "flagged_at_1pct": true,
+      "flagged_at_01pct": true
+    },
+    "elapsed_sec": 121.05
+  },
+  "sander24": {
+    "green": 57540,
+    "total": 114048,
+    "z_score": 3.0559,
+    "neg_log10_p": 2.95,
+    "flagged_at_10pct": true,
+    "flagged_at_5pct": true,
+    "flagged_at_1pct": true,
+    "flagged_at_01pct": false
+  },
+  "elapsed_sec": 528.87,
+  "completed_at_utc": "2026-12-18T12:56:29.168384+00:00"
+}

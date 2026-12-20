@@ -1,0 +1,83 @@
+{
+  "method": "prune20",
+  "method_label": "Unstructured Pruning (20%)",
+  "is_negative": false,
+  "slot_idx": 15,
+  "slot_id": "gemma-2-2b__s42",
+  "wave": "wave1",
+  "base_model": "gemma-2-2b",
+  "family": "Gemma-2",
+  "params_b": 2.6,
+  "vram_tier": "80g",
+  "seed": 42,
+  "reused_external_ckpt": false,
+  "test_pool": "wm_basin_work/pools/X_test_ext.jsonl",
+  "wm_basin": {
+    "suspect_name": "prune20__gemma-2-2b__s42",
+    "true_key": 15485863,
+    "pca_q": 40,
+    "rank": 1,
+    "num_keys": 200,
+    "p_rank": 0.005,
+    "z_score": 2.19148306240841,
+    "claimed_score": 0.2676143814519757,
+    "flagged_at_10pct": true,
+    "flagged_at_5pct": true,
+    "flagged_at_1pct": true,
+    "raw_no_pca": {
+      "claimed_idx": 0,
+      "num_keys": 200,
+      "claimed_score": 0.9591042205647969,
+      "decoy_mean": 0.9558591524970556,
+      "decoy_std": 0.0020283986308363517,
+      "decoy_max": 0.9602516323570369,
+      "z_score": 1.5998177174884876,
+      "rank": 9,
+      "p_rank": 0.045,
+      "p_floor": 0.005
+    },
+    "total_scored_tokens": 397102,
+    "num_used_samples": 1741,
+    "collapsed_empty": false
+  },
+  "open_weight": {
+    "model_path": "checkpoints/multi_model_50/prune20/gemma-2-2b__s42/hf_model",
+    "same_vocab": false,
+    "num_traces_per_regime": 512,
+    "orig": {
+      "num_traces": 507,
+      "scoring_mode": "cross_vocab_teacher_space",
+      "unique_green": 20975,
+      "unique_total": 40296,
+      "center_z": 8.2396,
+      "neg_log10_p": 16.0572,
+      "flagged_at_5pct": true,
+      "flagged_at_1pct": true,
+      "flagged_at_01pct": true
+    },
+    "train": {
+      "num_traces": 512,
+      "scoring_mode": "cross_vocab_teacher_space",
+      "unique_green": 22922,
+      "unique_total": 42994,
+      "center_z": 13.7449,
+      "neg_log10_p": 42.5611,
+      "flagged_at_5pct": true,
+      "flagged_at_1pct": true,
+      "flagged_at_01pct": true
+    },
+    "elapsed_sec": 85.04
+  },
+  "sander24": {
+    "green": 58870,
+    "total": 115913,
+    "z_score": 5.3663,
+    "neg_log10_p": 7.3959,
+    "flagged_at_10pct": true,
+    "flagged_at_5pct": true,
+    "flagged_at_1pct": true,
+    "flagged_at_01pct": true
+  },
+  "elapsed_sec": 485.75,
+  "completed_at_utc": "2026-12-19T01:01:16.438602+00:00"
+}
