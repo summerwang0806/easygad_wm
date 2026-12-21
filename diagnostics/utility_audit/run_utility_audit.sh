@@ -374,11 +374,13 @@ if has_stage "mt_bench_judge" || has_stage "mt_bench"; then
       continue
     fi
     echo "--- [MT-Bench Judge] ${m} ---"
-    run_gpu_guarded "${JUDGE_GPUS}" 68 python down/MT-Bench/run_mt_bench.py \
+    if ! run_gpu_guarded "${JUDGE_GPUS}" 68 python down/MT-Bench/run_mt_bench.py \
       --judge-only \
       --model-path "${CKPT}" \
       --result-name "${m}" \
-      --judge-model-path "${JUDGE_MODEL}"
+      --judge-model-path "${JUDGE_MODEL}"; then
+      echo "[WARN] MT-Bench judge exited non-zero for ${m} (likely 1+ strict [[rating]] parse miss in judge_errors.jsonl); cached turns preserved, continuing to next model..."
+    fi
   done
 fi
 

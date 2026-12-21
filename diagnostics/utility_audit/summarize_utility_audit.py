@@ -158,11 +158,32 @@ def parse_mt_bench_for_model(mt_results_dir: Path, model_name: str) -> dict[str,
         except Exception:
             continue
         ts = str(doc.get("generated_at") or p.stat().st_mtime)
+        turns_d = doc.get("turns", {}) if isinstance(doc.get("turns"), dict) else {}
+        t1 = _num((turns_d.get("1") or {}).get("score")) if isinstance(turns_d.get("1"), dict) else None
+        t2 = _num((turns_d.get("2") or {}).get("score")) if isinstance(turns_d.get("2"), dict) else None
+        overall = _num(doc.get("overall_score"))
+        limited = bool(doc.get("limited_run", False))
+        scored_turns = doc.get("scored_turns")
+
+        # Fallback: if 1-2 turns hit strict [[rating]] parse error (e.g. 159/160), compute mean of cached valid judgments
+        if overall is None and not limited and len(p.parents) >= 2:
+            j_file = p.parents[1] / "judgments.jsonl"
+            if j_file.is_file():
+                try:
+                    j_rows = [json.loads(l) for l in j_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+                    vals = [float(r["score"]) for r in j_rows if "score" in r and _num(r["score"]) is not None]
+                    if len(vals) >= 150:
+                        overall = sum(vals) / len(vals)
+                        scored_turns = len(vals)
+                except Exception:
+                    pass
+
         item = {
-            "overall": _num(doc.get("overall_score")),
-            "turn1": _num(doc.get("turn_scores", {}).get("1", doc.get("turn1_score"))),
-            "turn2": _num(doc.get("turn_scores", {}).get("2", doc.get("turn2_score"))),
-            "limited": bool(doc.get("limited_run", False)),
+            "overall": overall,
+            "turn1": t1 if t1 is not None else _num(doc.get("turn_scores", {}).get("1", doc.get("turn1_score"))),
+            "turn2": t2 if t2 is not None else _num(doc.get("turn_scores", {}).get("2", doc.get("turn2_score"))),
+            "scored_turns": scored_turns,
+            "limited": limited,
             "source": str(p),
         }
         parsed_any.append((ts, item))
