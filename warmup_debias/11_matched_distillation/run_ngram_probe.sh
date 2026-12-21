@@ -81,6 +81,13 @@ SKIP_LMEVAL="${SKIP_LMEVAL:-0}"
 OVERWRITE_TRAIN="${OVERWRITE_TRAIN:-0}"
 OVERWRITE_EVAL="${OVERWRITE_EVAL:-0}"
 
+M3_WEIGHT="${M3_WEIGHT:-0.1}"
+M3_WINDOW="${M3_WINDOW:-8}"
+M3_MIN_FUTURE="${M3_MIN_FUTURE:-4}"
+M3_FUTURE_SKIP="${M3_FUTURE_SKIP:-1}"
+M3_HEAD_LR="${M3_HEAD_LR:-1e-3}"
+M3_HEAD_INIT="${M3_HEAD_INIT:-orthogonal}"
+
 CKPT_ROOT="${CKPT_ROOT:-checkpoints/warmup_debias_ngram}"
 OUT_DIR="${OUT_DIR:-diagnostics/results/matched_distillation/ngram_probe}"
 
@@ -268,6 +275,50 @@ train_matched_ngram() {
   eval_ngram_model "${N}" "${MODEL_NAME}" "${HF_DIR}"
 }
 
+train_matched_m3_ngram() {
+  local N="$1"
+  local MODEL_NAME="$2"
+  local PREFIX_LEN="$3"
+  local BSZ="$4"
+  local POOL="$5"
+  local LR="$6"
+  local TRAIN_PQ
+  TRAIN_PQ="$(ngram_train_pq "${N}")"
+  local RUN_DIR="${CKPT_ROOT}/${MODEL_NAME}"
+  local HF_DIR="${RUN_DIR}/hf_model"
+
+  if [ -f "${HF_DIR}/config.json" ] && [ "${OVERWRITE_TRAIN}" != "1" ]; then
+    echo "--- [TRAIN SKIP] ${MODEL_NAME} ---"
+  else
+    echo "--- [TRAIN MATCHED+M3 n=${N} p=${PREFIX_LEN} B=${BSZ} Pool=${POOL} m3=${M3_WEIGHT} head_lr=${M3_HEAD_LR}] ${MODEL_NAME} ---"
+    python warmup_debias/11_matched_distillation/train.py \
+      --model-path "${STUDENT_MODEL}" \
+      --train-file "${TRAIN_PQ}" \
+      --output-dir "${RUN_DIR}" \
+      --epochs 1 \
+      --batch-size "${BSZ}" \
+      --micro-batch-size "${MICRO_BS}" \
+      --lr "${LR}" \
+      --weight-decay 0.01 \
+      --grad-clip 0.2 \
+      --warmup-ratio 0.03 \
+      --lr-schedule constant \
+      --num-partners 1 \
+      --match-pool-size "${POOL}" \
+      --prefix-len "${PREFIX_LEN}" \
+      --stop-weight 1.0 \
+      --m3-weight "${M3_WEIGHT}" \
+      --m3-window "${M3_WINDOW}" \
+      --m3-min-future "${M3_MIN_FUTURE}" \
+      --m3-future-skip "${M3_FUTURE_SKIP}" \
+      --m3-head-lr "${M3_HEAD_LR}" \
+      --m3-head-init "${M3_HEAD_INIT}" \
+      --seed "${SEED}"
+  fi
+  [ -f "${RUN_DIR}/train_summary.json" ] && mkdir -p "${OUT_DIR}/n${N}/${MODEL_NAME}" && cp "${RUN_DIR}/train_summary.json" "${OUT_DIR}/n${N}/${MODEL_NAME}/train_summary.json"
+  eval_ngram_model "${N}" "${MODEL_NAME}" "${HF_DIR}"
+}
+
 train_ls_ngram() {
   local N="$1"
   local MODEL_NAME="$2"
@@ -389,6 +440,13 @@ if has_stage "train_n3"; then
   train_matched_ngram 3 "n3_matched_p1_b8_p0_s${SEED}" 1 8 0 1e-6
   train_matched_ngram 3 "n3_matched_p2_b16_p1024_s${SEED}" 2 16 1024 1.5e-6
   train_matched_ngram 3 "n3_matched_p3_b16_p2048_s${SEED}" 3 16 2048 1.5e-6
+fi
+
+# Stage 5a: Single focused M3 validation on KGW n=3 (M1 + M2 + M3, p=3, B=16, Pool=2048)
+if has_stage "train_n3_m3"; then
+  echo "=== [STAGE TRAIN_N3_M3] Training & Evaluating M1+M2+M3 on KGW n=3 ==="
+  M3_MODEL_NAME="${M3_MODEL_NAME:-n3_matched_p3_b16_p2048_m3_s${SEED}}"
+  train_matched_m3_ngram 3 "${M3_MODEL_NAME}" 3 16 2048 1.5e-6
 fi
 
 # Stage 5b: Universal n-agnostic Matched (p=3, B=16, Pool=2048) across n=1, 2, 3

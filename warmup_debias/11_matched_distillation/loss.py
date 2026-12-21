@@ -416,6 +416,137 @@ def binary_stopping_loss_sum(
     return loss_sum, n_valid
 
 
+def build_centered_frozen_embeddings(
+    dataset: Any,
+    init_embed_weight: torch.Tensor,
+    eos_id: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Build CPU float32 frozen centered token embedding table `E0 - mu` for M3 targets.
+
+    `mu` is computed strictly over non-EOS response content tokens in `dataset`
+    (never touching held-out or oracle data). Returns `(e0_centered, mu)`.
+    """
+    e0_cpu = init_embed_weight.detach().cpu().float()
+    vocab_size, _ = e0_cpu.shape
+    counts = torch.zeros(vocab_size, dtype=torch.float64)
+
+    buf: list[int] = []
+    for ex in dataset:
+        resp_start = len(ex.cond_input_ids) - ex.response_len
+        for tok in ex.cond_input_ids[resp_start:]:
+            if 0 <= tok < vocab_size and tok != eos_id:
+                buf.append(int(tok))
+        if len(buf) >= 262_144:
+            t_ids = torch.tensor(buf, dtype=torch.long)
+            counts += torch.bincount(t_ids, minlength=vocab_size).to(torch.float64)
+            buf.clear()
+    if buf:
+        t_ids = torch.tensor(buf, dtype=torch.long)
+        counts += torch.bincount(t_ids, minlength=vocab_size).to(torch.float64)
+
+    total = float(counts.sum().item())
+    if total > 0.0:
+        probs = counts / total
+        mu = (probs.unsqueeze(0) @ e0_cpu.to(torch.float64)).squeeze(0).to(torch.float32)
+    else:
+        mu = torch.zeros(e0_cpu.size(1), dtype=torch.float32)
+
+    e0_centered = (e0_cpu - mu.unsqueeze(0)).contiguous()
+    e0_centered.requires_grad_(False)
+    mu.requires_grad_(False)
+    return e0_centered, mu
+
+
+def prepare_m3_microbatch_targets(
+    plan: MatchedPairPlan,
+    labels: torch.Tensor,
+    eos_id: int,
+    e0_centered: torch.Tensor,
+    chunk_specs: list[ChunkGatherSpec],
+    micro_batch_size: int,
+    *,
+    window: int = 8,
+    min_future: int = 4,
+    future_skip: int = 1,
+) -> tuple[list[list[int]], list[list[int]], list[torch.Tensor | None], int]:
+    """Build per-microbatch unmatched query coordinates and future bag-of-embedding targets `r_t`.
+
+    For each unmatched content position `(r, col) in U`:
+      - `labels[r, col + 1]` is the immediate target `y_t`.
+      - Skipping `future_skip` tokens (default `1`, skipping `y_t`), takes up to `window`
+        subsequent content tokens `labels[r, col + 1 + future_skip : col + 1 + future_skip + window]`,
+        stopping before `-100` or `eos_id`.
+      - Keeps positions with at least `min_future` valid content tokens and nonzero target norm.
+    """
+    if window < 1:
+        raise ValueError(f"m3 window must be >= 1, got {window}")
+    if min_future < 1 or min_future > window:
+        raise ValueError(f"m3 min_future must be in [1, {window}], got {min_future}")
+    if future_skip < 1:
+        raise ValueError(f"m3 future_skip must be >= 1, got {future_skip}")
+
+    num_chunks = len(chunk_specs)
+    m3_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    m3_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    m3_targets: list[torch.Tensor | None] = [None for _ in range(num_chunks)]
+    if plan.positions == 0:
+        return m3_rows, m3_cols, m3_targets, 0
+
+    covered_set = plan.covered_position_set()
+    y_cpu = labels.detach().cpu().tolist()
+    vocab_size = int(e0_centered.size(0))
+
+    flat_toks_per_chunk: list[list[int]] = [[] for _ in range(num_chunks)]
+    offsets_per_chunk: list[list[int]] = [[] for _ in range(num_chunks)]
+    cand_rows_per_chunk: list[list[int]] = [[] for _ in range(num_chunks)]
+    cand_cols_per_chunk: list[list[int]] = [[] for _ in range(num_chunks)]
+
+    for r, col in zip(plan.eligible_rows, plan.eligible_cols):
+        if (r, col) in covered_set:
+            continue
+        seq = y_cpu[r]
+        w_start = col + 1 + future_skip
+        w_end = min(len(seq), w_start + window)
+        if w_end - w_start < min_future:
+            continue
+        fut: list[int] = []
+        for tok in seq[w_start:w_end]:
+            if tok == -100 or tok == eos_id or not (0 <= tok < vocab_size):
+                break
+            fut.append(tok)
+        if len(fut) < min_future:
+            continue
+        c = r // micro_batch_size
+        offsets_per_chunk[c].append(len(flat_toks_per_chunk[c]))
+        flat_toks_per_chunk[c].extend(fut)
+        cand_rows_per_chunk[c].append(r - chunk_specs[c].r_start)
+        cand_cols_per_chunk[c].append(col)
+
+    total_valid = 0
+    for c in range(num_chunks):
+        if not cand_rows_per_chunk[c]:
+            continue
+        tok_t = torch.tensor(flat_toks_per_chunk[c], dtype=torch.long)
+        off_t = torch.tensor(offsets_per_chunk[c], dtype=torch.long)
+        bag_mean = F.embedding_bag(tok_t, e0_centered, off_t, mode="mean")
+        valid_mask = bag_mean.norm(dim=-1) > 1e-8
+        n_valid = int(valid_mask.sum().item())
+        if n_valid == 0:
+            continue
+        if n_valid == bag_mean.size(0):
+            m3_rows[c] = cand_rows_per_chunk[c]
+            m3_cols[c] = cand_cols_per_chunk[c]
+            m3_targets[c] = bag_mean
+        else:
+            keep = valid_mask.tolist()
+            m3_rows[c] = [rv for rv, k in zip(cand_rows_per_chunk[c], keep) if k]
+            m3_cols[c] = [cv for cv, k in zip(cand_cols_per_chunk[c], keep) if k]
+            m3_targets[c] = bag_mean[valid_mask]
+        total_valid += n_valid
+
+    return m3_rows, m3_cols, m3_targets, total_valid
+
+
 def forward_chunked_matched_and_stop_loss(
     forward_fn: Any,
     input_ids: torch.Tensor,
@@ -430,13 +561,20 @@ def forward_chunked_matched_and_stop_loss(
     random_control: bool = False,
     content_loss_mode: str = "matched",
     unmatched_ce_weight: float = 0.0,
+    m3_weight: float = 0.0,
+    m3_head: Any = None,
+    m3_e0_centered: torch.Tensor | None = None,
+    m3_window: int = 8,
+    m3_min_future: int = 4,
+    m3_future_skip: int = 1,
     prefix_len: int = 1,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
     """Run micro-batched forward passes while matching pairs across the FULL global batch.
 
-    `forward_fn(mb_input_ids, mb_attention_mask)` must return unshifted `[mB, T_mb, V]` logits.
+    `forward_fn(mb_input_ids, mb_attention_mask)` returns unshifted `[mB, T_mb, V]` logits,
+    or `(mb_logits, mb_hidden)` when `m3_weight > 0.0`.
     Each micro-batch trims trailing right-padding to its active sequence length and immediately
     frees the full `[mB, T_mb, V]` logit tensor after gathering sparse scalar entries.
 
@@ -449,6 +587,8 @@ def forward_chunked_matched_and_stop_loss(
       - `unmatched_ce_weight > 0.0`: adds `unmatched_ce_weight * (1/N) * sum_{t in U} CE_t`
         (EOS-excluded conditional CE over uncovered non-EOS positions `U`, normalized by
         total eligible content positions `N = plan.positions`) without rescaling `loss_matched`.
+      - `m3_weight > 0.0`: adds `m3_weight * (1/|U'|) * sum_{t in U'} [1 - cos(W h_{<t}, r_t)]`
+        over unmatched positions `U'` with at least `m3_min_future` future content tokens.
     """
     if content_loss_mode not in ("matched", "pair_weighted_ce"):
         raise ValueError(f"Unsupported content_loss_mode={content_loss_mode!r}")
@@ -456,6 +596,10 @@ def forward_chunked_matched_and_stop_loss(
         raise ValueError(f"unmatched_ce_weight must be >= 0.0, got {unmatched_ce_weight}")
     if content_loss_mode == "pair_weighted_ce" and unmatched_ce_weight != 0.0:
         raise ValueError("unmatched_ce_weight cannot be combined with content_loss_mode='pair_weighted_ce'")
+    if m3_weight < 0.0:
+        raise ValueError(f"m3_weight must be >= 0.0, got {m3_weight}")
+    if m3_weight > 0.0 and (m3_head is None or m3_e0_centered is None):
+        raise ValueError("m3_head and m3_e0_centered are required when m3_weight > 0.0")
 
     bsz = input_ids.size(0)
     plan = build_matched_pair_plan(
@@ -502,9 +646,31 @@ def forward_chunked_matched_and_stop_loss(
                 unm_chunk_toks[c].append(tok)
                 unmatched_count_check += 1
 
+    # Pre-partition M3 future context targets over eligible unmatched positions U'.
+    if m3_weight > 0.0:
+        assert m3_e0_centered is not None
+        m3_chunk_rows, m3_chunk_cols, m3_chunk_targets, m3_eligible_total = prepare_m3_microbatch_targets(
+            plan,
+            labels,
+            eos_id,
+            m3_e0_centered,
+            chunk_specs,
+            micro_batch_size,
+            window=m3_window,
+            min_future=m3_min_future,
+            future_skip=m3_future_skip,
+        )
+    else:
+        m3_chunk_rows = [[] for _ in range(num_chunks)]
+        m3_chunk_cols = [[] for _ in range(num_chunks)]
+        m3_chunk_targets = [None for _ in range(num_chunks)]
+        m3_eligible_total = 0
+
     gathered_chunks: list[torch.Tensor] = []
     pw_ce_sum_total: torch.Tensor | None = None
     unm_ce_sum_total: torch.Tensor | None = None
+    m3_sum_total: torch.Tensor | None = None
+    m3_count_total = 0
     stop_sum_total: torch.Tensor | None = None
     stop_count_total = 0
     zero_anchor: torch.Tensor | None = None
@@ -522,13 +688,20 @@ def forward_chunked_matched_and_stop_loss(
             max_len = max(max_len, max(pw_chunk_cols[c_idx]) + 2)
         if unm_chunk_cols[c_idx]:
             max_len = max(max_len, max(unm_chunk_cols[c_idx]) + 2)
+        if m3_chunk_cols[c_idx]:
+            max_len = max(max_len, max(m3_chunk_cols[c_idx]) + 2)
         max_len = min(max_len, input_ids.size(1))
 
         mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
         mb_mask = mb_mask_cpu[:, :max_len].to(device, non_blocking=True)
         mb_lbl = labels[rs:re, :max_len].to(device, non_blocking=True)
 
-        mb_logits = forward_fn(mb_ids, mb_mask)
+        fwd_out = forward_fn(mb_ids, mb_mask)
+        if isinstance(fwd_out, tuple):
+            mb_logits, mb_hidden = fwd_out
+        else:
+            mb_logits, mb_hidden = fwd_out, None
+
         if zero_anchor is None:
             zero_anchor = mb_logits[0, 0, 0].float() * 0.0
 
@@ -555,12 +728,26 @@ def forward_chunked_matched_and_stop_loss(
             mb_unm_sum = conditional_non_eos_ce(mb_logits[lr_t, c_t, :], v_t, eos_id).sum()
             unm_ce_sum_total = mb_unm_sum if unm_ce_sum_total is None else (unm_ce_sum_total + mb_unm_sum)
 
+        if m3_weight > 0.0 and m3_chunk_rows[c_idx]:
+            if mb_hidden is None:
+                raise ValueError("forward_fn must return (logits, last_hidden_state) when m3_weight > 0.0")
+            tgt_cpu = m3_chunk_targets[c_idx]
+            assert tgt_cpu is not None and m3_head is not None
+            lr_t = torch.tensor(m3_chunk_rows[c_idx], device=mb_hidden.device, dtype=torch.long)
+            c_t = torch.tensor(m3_chunk_cols[c_idx], device=mb_hidden.device, dtype=torch.long)
+            h_q = mb_hidden[lr_t, c_t, :].float()
+            pred_r = m3_head(h_q).float()
+            tgt_r = tgt_cpu.to(device=mb_hidden.device, dtype=torch.float32, non_blocking=True)
+            mb_m3_sum = (1.0 - F.cosine_similarity(pred_r, tgt_r, dim=-1, eps=1e-8)).sum()
+            m3_sum_total = mb_m3_sum if m3_sum_total is None else (m3_sum_total + mb_m3_sum)
+            m3_count_total += int(tgt_r.size(0))
+
         if stop_weight != 0.0:
             mb_stop_sum, mb_stop_n = binary_stopping_loss_sum(mb_logits, mb_lbl, eos_id)
             stop_sum_total = mb_stop_sum if stop_sum_total is None else (stop_sum_total + mb_stop_sum)
             stop_count_total += mb_stop_n
 
-        del mb_logits
+        del mb_logits, mb_hidden
 
     assert zero_anchor is not None
     if content_loss_mode == "matched":
@@ -584,6 +771,11 @@ def forward_chunked_matched_and_stop_loss(
     else:
         loss_unmatched_ce = zero_anchor * 0.0
 
+    if m3_weight > 0.0 and m3_sum_total is not None and m3_count_total > 0:
+        loss_m3 = m3_sum_total / float(m3_count_total)
+    else:
+        loss_m3 = zero_anchor * 0.0
+
     if stop_weight != 0.0 and stop_sum_total is not None and stop_count_total > 0:
         loss_stop = stop_sum_total / float(stop_count_total)
     else:
@@ -593,13 +785,18 @@ def forward_chunked_matched_and_stop_loss(
         loss_matched
         + float(unmatched_ce_weight) * loss_unmatched_ce
         + float(stop_weight) * loss_stop
+        + float(m3_weight) * loss_m3
     )
     stats: dict[str, Any] = plan.stats_dict()
     stats["stop_positions"] = stop_count_total
     stats["content_loss_mode"] = content_loss_mode
     stats["loss_unmatched_ce"] = float(loss_unmatched_ce.detach().item())
+    stats["m3_positions"] = m3_count_total
+    stats["loss_m3"] = float(loss_m3.detach().item())
     if unmatched_ce_weight > 0.0:
         assert unmatched_count_check == stats["unmatched_positions"]
+    if m3_weight > 0.0:
+        assert m3_count_total == m3_eligible_total
     return total_loss, loss_matched, loss_stop, stats
 
 
@@ -884,6 +1081,12 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     random_control: bool = False,
     content_loss_mode: str = "matched",
     unmatched_ce_weight: float = 0.0,
+    m3_weight: float = 0.0,
+    m3_head: Any = None,
+    m3_e0_centered: torch.Tensor | None = None,
+    m3_window: int = 8,
+    m3_min_future: int = 4,
+    m3_future_skip: int = 1,
     prompt_swap_weight: float = 0.0,
     prompt_swap_max_len: int = 0,
     prompt_swap_beta: float = 1.0,
@@ -894,7 +1097,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     swap_rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[float, float, float, float, dict[str, Any]]:
-    """Exact 2x-forward, low-VRAM forward+backward for Matched + Stop + Prompt-Swap.
+    """Exact 2x-forward, low-VRAM forward+backward for Matched + Stop (+ M3 / Prompt-Swap).
 
     Reuses the positive forward pass `(q_i, r_i)` already performed by Matched+Stop to obtain
     `l_bar(r_i | q_i)` with zero extra positive forwards, then uses the exact chain-rule
@@ -906,6 +1109,8 @@ def forward_and_backward_matched_stop_and_prompt_swap(
 
     Returns `(total_loss_val, content_loss_val, stop_loss_val, swap_loss_val, stats)`.
     """
+    if m3_weight > 0.0 and (only_prompt_swap or prompt_swap_weight > 0.0):
+        raise ValueError("m3_weight > 0.0 cannot be combined with Prompt-Swap")
     if only_prompt_swap:
         if prompt_swap_weight <= 0.0:
             raise ValueError("only_prompt_swap=True requires prompt_swap_weight > 0.0")
@@ -936,6 +1141,8 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             "stop_positions": 0,
             "content_loss_mode": "only_prompt_swap",
             "loss_unmatched_ce": 0.0,
+            "m3_positions": 0,
+            "loss_m3": 0.0,
             **swap_stats,
         }
         swap_val = float(swap_loss.item())
@@ -955,6 +1162,12 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             random_control=random_control,
             content_loss_mode=content_loss_mode,
             unmatched_ce_weight=unmatched_ce_weight,
+            m3_weight=m3_weight,
+            m3_head=m3_head,
+            m3_e0_centered=m3_e0_centered,
+            m3_window=m3_window,
+            m3_min_future=m3_min_future,
+            m3_future_skip=m3_future_skip,
             prefix_len=prefix_len,
             rng=rng,
             device=device,
@@ -1664,10 +1877,125 @@ def _self_test() -> None:
     )
     assert shared_2g == 4, f"Expected all 4 rare bigram pairs grouped, got {shared_2g}"
 
+    # 10. M3 Unmatched Context Prediction:
+    #     10a. Centered frozen embedding table E0 - mu exact match & grad isolation
+    e0_raw = embed.weight.detach().clone().float()
+    toy_m3_ds = [
+        SimpleNamespace(cond_input_ids=[5, 8, 2, 3, 4, 2, 3, 6, 9], response_len=7),
+        SimpleNamespace(cond_input_ids=[5, 8, 5, 2, 3, 7, 8, 9], response_len=6),
+    ]
+    e0_cent, mu_got = build_centered_frozen_embeddings(toy_m3_ds, e0_raw, eos_id=9)
+    assert not e0_cent.requires_grad and not mu_got.requires_grad
+    content_toks = [2, 3, 4, 2, 3, 6, 5, 2, 3, 7, 8]
+    mu_ref = torch.stack([e0_raw[t] for t in content_toks], dim=0).mean(dim=0)
+    torch.testing.assert_close(mu_got, mu_ref, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(e0_cent, e0_raw - mu_ref.unsqueeze(0), rtol=1e-6, atol=1e-6)
+
+    #     10b. Exact formula match vs explicit loop + micro-batch (mB=4, 2, 1) grad equivalence + RNG isolation
+    m3_proj = torch.nn.Linear(16, 16, bias=False, dtype=torch.float32)
+    torch.nn.init.orthogonal_(m3_proj.weight)
+
+    def run_m3_with_mb(mb_size: int, m3_w: float, min_fut: int = 3):
+        embed.zero_grad(set_to_none=True)
+        head.zero_grad(set_to_none=True)
+        m3_proj.zero_grad(set_to_none=True)
+
+        def fwd_with_h(ids_c: torch.Tensor, mask_c: torch.Tensor):
+            h = embed(ids_c) * mask_c.unsqueeze(-1).to(torch.float64)
+            csum = torch.cumsum(h, dim=1)
+            denom = torch.arange(1, h.size(1) + 1, dtype=torch.float64, device=h.device).view(1, -1, 1)
+            h_last = csum / denom
+            return head(h_last), h_last
+
+        tot, lc, ls, st_m3 = forward_chunked_matched_and_stop_loss(
+            fwd_with_h,
+            inp_n,
+            mask_n,
+            lbl_n,
+            9,
+            micro_batch_size=mb_size,
+            stop_weight=1.0,
+            num_partners=1,
+            include_first_token=True,
+            m3_weight=m3_w,
+            m3_head=m3_proj if m3_w > 0.0 else None,
+            m3_e0_centered=e0_cent if m3_w > 0.0 else None,
+            m3_window=4,
+            m3_min_future=min_fut,
+            m3_future_skip=1,
+            prefix_len=2,
+            rng=random.Random(2026),
+        )
+        tot.backward()
+        b_grads = [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+        h_grad = m3_proj.weight.grad.detach().clone() if m3_proj.weight.grad is not None else None
+        return tot.detach(), lc.detach(), ls.detach(), st_m3, b_grads, h_grad
+
+    m3_tot0, m3_lc0, m3_ls0, m3_st0, _, m3_hg0 = run_m3_with_mb(4, 0.0)
+    m3_tot4, m3_lc4, m3_ls4, m3_st4, m3_bg4, m3_hg4 = run_m3_with_mb(4, 0.25)
+    m3_tot2, m3_lc2, m3_ls2, m3_st2, m3_bg2, m3_hg2 = run_m3_with_mb(2, 0.25)
+    m3_tot1, m3_lc1, m3_ls1, m3_st1, m3_bg1, m3_hg1 = run_m3_with_mb(1, 0.25)
+    assert m3_hg0 is None and m3_hg4 is not None and m3_hg4.norm().item() > 0.0
+    assert m3_st4["m3_positions"] > 0
+    # Pair plan and M1/Stop losses must be completely unchanged by enabling M3
+    assert m3_st4["covered_positions"] == m3_st0["covered_positions"]
+    assert m3_st4["informative"] == m3_st0["informative"]
+    torch.testing.assert_close(m3_lc4, m3_lc0, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(m3_ls4, m3_ls0, rtol=1e-6, atol=1e-6)
+    # Exact micro-batch equivalence across mB=4, 2, 1
+    torch.testing.assert_close(m3_tot4, m3_tot2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(m3_tot4, m3_tot1, rtol=1e-6, atol=1e-6)
+    assert m3_hg2 is not None and m3_hg1 is not None
+    torch.testing.assert_close(m3_hg4, m3_hg2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(m3_hg4, m3_hg1, rtol=1e-6, atol=1e-6)
+    for ga, gb_p, gc_p in zip(m3_bg4, m3_bg2, m3_bg1):
+        torch.testing.assert_close(ga, gb_p, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(ga, gc_p, rtol=1e-6, atol=1e-6)
+
+    # Explicit reference calculation for M3 loss
+    with torch.no_grad():
+        h_n = embed(inp_n) * mask_n.unsqueeze(-1).to(torch.float64)
+        denom_n = torch.arange(1, h_n.size(1) + 1, dtype=torch.float64).view(1, -1, 1)
+        h_last_full = (torch.cumsum(h_n, dim=1) / denom_n).float()
+        plan_m3_ref = build_matched_pair_plan(
+            lbl_n, 9, input_ids=inp_n, attention_mask=mask_n, rng=random.Random(2026),
+            num_partners=1, include_first_token=True, prefix_len=2,
+        )
+        cov_m3 = plan_m3_ref.covered_position_set()
+        manual_losses: list[float] = []
+        for r, c in zip(plan_m3_ref.eligible_rows, plan_m3_ref.eligible_cols):
+            if (r, c) in cov_m3:
+                continue
+            # Immediate target is lbl_n[r, c+1]; skip=1 starts at c+2, window=4 -> c+2..c+5
+            fut_ids: list[int] = []
+            for tok in lbl_n[r, c + 2 : c + 6].tolist():
+                if tok == -100 or tok == 9:
+                    break
+                fut_ids.append(tok)
+            if len(fut_ids) < 3:
+                continue
+            r_vec = e0_cent[fut_ids].mean(dim=0)
+            if r_vec.norm().item() <= 1e-8:
+                continue
+            pred_vec = m3_proj(h_last_full[r, c])
+            cos_v = F.cosine_similarity(pred_vec.unsqueeze(0), r_vec.unsqueeze(0), dim=-1, eps=1e-8).item()
+            manual_losses.append(1.0 - cos_v)
+        assert len(manual_losses) == m3_st4["m3_positions"]
+        ref_m3_loss = sum(manual_losses) / len(manual_losses)
+        assert abs(m3_st4["loss_m3"] - ref_m3_loss) < 1e-6
+        assert abs(float(m3_tot4.item()) - (float(m3_tot0.item()) + 0.25 * ref_m3_loss)) < 1e-6
+
+    #     10c. Zero eligible future positions fallback (no NaN, loss_m3 == 0.0)
+    m3_tot_empty, _, _, m3_st_empty, _, _ = run_m3_with_mb(2, 0.25, min_fut=4)
+    if m3_st_empty["m3_positions"] == 0:
+        assert m3_st_empty["loss_m3"] == 0.0
+        torch.testing.assert_close(m3_tot_empty, m3_tot0, rtol=1e-6, atol=1e-6)
+
     print(
         "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0 for n=1,2,3), "
         "n=1 mismatch leak on n=2 confirmed, prompt-boundary first-token matching, stopping hazard loss, "
         "chain-rule non-EOS CE identity, Pair-Weighted Masked SFT, M1+Unmatched CE, "
+        "M3 Unmatched Context Prediction (exact formula, frozen E0-mu, mB=4/2/1 grad equivalence, RNG isolation), "
         "Prompt-Swap (L=1 exact gb==0, boundary skip, 2x-forward exact grad equivalence mB=4/2/1, "
         "and standalone only_prompt_swap), "
         "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1), "

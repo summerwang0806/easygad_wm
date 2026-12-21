@@ -100,6 +100,48 @@ def main() -> None:
         help="Weight on (1/N)*sum_{t in U} CE_non_eos(t) over uncovered content positions U (default 0.0)",
     )
     parser.add_argument(
+        "--m3-weight",
+        type=float,
+        default=0.0,
+        help="Weight lambda on M3 Unmatched Context Prediction cosine loss (default 0.0 = disabled)",
+    )
+    parser.add_argument(
+        "--m3-window",
+        type=int,
+        default=8,
+        help="Number of future content tokens averaged for M3 target representation (default 8)",
+    )
+    parser.add_argument(
+        "--m3-min-future",
+        type=int,
+        default=4,
+        help="Minimum future content tokens required for an unmatched position to enter M3 (default 4)",
+    )
+    parser.add_argument(
+        "--m3-future-skip",
+        type=int,
+        default=1,
+        help="Tokens skipped starting from current target y_t when forming M3 future window (default 1 = skip y_t)",
+    )
+    parser.add_argument(
+        "--m3-head-lr",
+        type=float,
+        default=1e-3,
+        help="Learning rate for training-only M3 linear prediction head W (default 1e-3; <=0 uses --lr)",
+    )
+    parser.add_argument(
+        "--m3-head-init",
+        choices=["orthogonal", "eye", "xavier"],
+        default="orthogonal",
+        help="Initialization for M3 linear prediction head W (default 'orthogonal')",
+    )
+    parser.add_argument(
+        "--m3-head-grad-clip",
+        type=float,
+        default=1.0,
+        help="Separate gradient clip norm for M3 prediction head W so backbone grad_clip is unaffected",
+    )
+    parser.add_argument(
         "--prompt-swap-weight",
         type=float,
         default=0.0,
@@ -149,6 +191,16 @@ def main() -> None:
         parser.error("--prompt-swap-beta must be > 0.0.")
     if args.only_prompt_swap and args.prompt_swap_weight <= 0.0:
         parser.error("--only-prompt-swap requires --prompt-swap-weight > 0.0.")
+    if args.m3_weight < 0.0:
+        parser.error("--m3-weight must be >= 0.0.")
+    if args.m3_window < 1:
+        parser.error("--m3-window must be >= 1.")
+    if args.m3_min_future < 1 or args.m3_min_future > args.m3_window:
+        parser.error("--m3-min-future must satisfy 1 <= --m3-min-future <= --m3-window.")
+    if args.m3_future_skip < 1:
+        parser.error("--m3-future-skip must be >= 1.")
+    if args.m3_weight > 0.0 and (args.prompt_swap_weight > 0.0 or args.only_prompt_swap):
+        parser.error("--m3-weight > 0.0 cannot be combined with Prompt-Swap.")
 
     set_seed(args.seed)
     pair_rng = random.Random(int(args.seed) + 10_007)
@@ -197,7 +249,43 @@ def main() -> None:
         total_steps = min(total_steps, args.max_steps)
     warmup_steps = int(total_steps * args.warmup_ratio)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+    m3_enabled = args.m3_weight > 0.0
+    m3_head: torch.nn.Linear | None = None
+    m3_e0_centered: torch.Tensor | None = None
+    m3_head_base_lr = args.m3_head_lr if args.m3_head_lr > 0.0 else args.lr
+    lm_head_hook_handle: Any = None
+    captured_last_hidden: list[torch.Tensor] = []
+
+    if m3_enabled:
+        in_emb = model.get_input_embeddings()
+        out_emb = model.get_output_embeddings()
+        if in_emb is None or out_emb is None:
+            raise ValueError("Model must expose get_input_embeddings() and get_output_embeddings() for M3.")
+        m3_e0_centered, _ = loss_mod.build_centered_frozen_embeddings(ds, in_emb.weight, eos_id)
+        embed_dim = int(m3_e0_centered.size(1))
+        m3_head_cpu = torch.nn.Linear(embed_dim, embed_dim, bias=False, dtype=torch.float32)
+        m3_gen = torch.Generator(device="cpu").manual_seed(int(args.seed) + 30_013)
+        if args.m3_head_init == "eye":
+            torch.nn.init.eye_(m3_head_cpu.weight)
+        elif args.m3_head_init == "xavier":
+            torch.nn.init.xavier_uniform_(m3_head_cpu.weight, generator=m3_gen)
+        else:
+            torch.nn.init.orthogonal_(m3_head_cpu.weight, generator=m3_gen)
+        m3_head = m3_head_cpu.to(device)
+        m3_head.train()
+
+        def _capture_pre_lm_head(_mod: Any, inputs: tuple[Any, ...]) -> None:
+            captured_last_hidden.clear()
+            captured_last_hidden.append(inputs[0])
+
+        lm_head_hook_handle = out_emb.register_forward_pre_hook(_capture_pre_lm_head)
+        param_groups = [
+            {"params": list(model.parameters()), "lr": args.lr, "base_lr": args.lr},
+            {"params": list(m3_head.parameters()), "lr": m3_head_base_lr, "base_lr": m3_head_base_lr},
+        ]
+        optimizer = torch.optim.AdamW(param_groups, lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+    else:
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
 
     ps_require_boundary = not args.no_prompt_swap_boundary_match
     ps_enabled = args.prompt_swap_weight > 0.0
@@ -205,6 +293,9 @@ def main() -> None:
         f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
         f"micro_bsz={args.micro_batch_size}, total_steps={total_steps}, lr={args.lr}, "
         f"content_loss_mode={args.content_loss_mode}, unmatched_ce_weight={args.unmatched_ce_weight}, "
+        f"m3_weight={args.m3_weight}, m3_window={args.m3_window}, m3_min_future={args.m3_min_future}, "
+        f"m3_future_skip={args.m3_future_skip}, m3_head_lr={m3_head_base_lr if m3_enabled else 0.0}, "
+        f"m3_head_init={args.m3_head_init if m3_enabled else 'none'}, "
         f"stop_weight={args.stop_weight}, num_partners={args.num_partners}, prefix_len={args.prefix_len}, "
         f"include_first_token={include_first}, random_control={args.random_control}, "
         f"prompt_swap_weight={args.prompt_swap_weight}, prompt_swap_max_len={args.prompt_swap_max_len}, "
@@ -213,10 +304,21 @@ def main() -> None:
         flush=True,
     )
 
-    def forward_fn(mb_ids: torch.Tensor, mb_mask: torch.Tensor) -> torch.Tensor:
+    def forward_fn(mb_ids: torch.Tensor, mb_mask: torch.Tensor) -> Any:
         amp_ctx = torch.amp.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else nullcontext()
         with amp_ctx:
-            return model(input_ids=mb_ids, attention_mask=mb_mask).logits
+            logits = model(input_ids=mb_ids, attention_mask=mb_mask).logits
+        if not m3_enabled:
+            return logits
+        if not captured_last_hidden:
+            raise RuntimeError("M3 pre-lm_head hook did not capture last_hidden_state.")
+        last_hidden = captured_last_hidden.pop()
+        captured_last_hidden.clear()
+        if last_hidden.ndim != 3 or last_hidden.shape[:2] != logits.shape[:2]:
+            raise RuntimeError(
+                f"M3 captured hidden shape {tuple(last_hidden.shape)} incompatible with logits {tuple(logits.shape)}."
+            )
+        return logits, last_hidden
 
     model.train()
     optimizer.zero_grad(set_to_none=True)
@@ -226,6 +328,10 @@ def main() -> None:
     cum_positions = 0
     cum_covered = 0
     cum_unmatched = 0
+    cum_m3_positions = 0
+    cum_m3_loss_sum = 0.0
+    cum_m3_steps = 0
+    cum_m3_hgnorm_sum = 0.0
     cum_sampled = 0
     cum_total_pairs = 0
     cum_informative = 0
@@ -242,6 +348,8 @@ def main() -> None:
     win_loss = 0.0
     win_mloss = 0.0
     win_uloss = 0.0
+    win_m3loss = 0.0
+    win_m3_hgnorm = 0.0
     win_sloss = 0.0
     win_swloss = 0.0
     win_sw_D = 0.0
@@ -271,6 +379,12 @@ def main() -> None:
                     random_control=args.random_control,
                     content_loss_mode=args.content_loss_mode,
                     unmatched_ce_weight=args.unmatched_ce_weight,
+                    m3_weight=args.m3_weight,
+                    m3_head=m3_head,
+                    m3_e0_centered=m3_e0_centered,
+                    m3_window=args.m3_window,
+                    m3_min_future=args.m3_min_future,
+                    m3_future_skip=args.m3_future_skip,
                     prompt_swap_weight=args.prompt_swap_weight,
                     prompt_swap_max_len=args.prompt_swap_max_len,
                     prompt_swap_beta=args.prompt_swap_beta,
@@ -291,9 +405,21 @@ def main() -> None:
                 schedule=args.lr_schedule,
             )
             for pg in optimizer.param_groups:
-                pg["lr"] = lr_now
+                pg_base = float(pg.get("base_lr", args.lr))
+                pg["lr"] = build_cosine_lr(
+                    global_step,
+                    total_steps,
+                    warmup_steps,
+                    pg_base,
+                    schedule=args.lr_schedule,
+                )
             grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip).item())
             clipped = int(grad_norm > args.grad_clip)
+            head_grad_norm = 0.0
+            if m3_enabled and m3_head is not None:
+                head_grad_norm = float(
+                    torch.nn.utils.clip_grad_norm_(m3_head.parameters(), args.m3_head_grad_clip).item()
+                )
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
             global_step += 1
@@ -301,6 +427,12 @@ def main() -> None:
             cum_positions += stats["positions"]
             cum_covered += stats["covered_positions"]
             cum_unmatched += stats["unmatched_positions"]
+            if m3_enabled:
+                cum_m3_positions += int(stats.get("m3_positions", 0))
+                if int(stats.get("m3_positions", 0)) > 0:
+                    cum_m3_loss_sum += float(stats.get("loss_m3", 0.0))
+                    cum_m3_steps += 1
+                cum_m3_hgnorm_sum += head_grad_norm
             cum_sampled += stats["sampled"]
             cum_total_pairs += stats["total_pairs"]
             cum_informative += stats["informative"]
@@ -319,6 +451,8 @@ def main() -> None:
             win_loss += total_loss_val
             win_mloss += loss_matched_val
             win_uloss += float(stats["loss_unmatched_ce"])
+            win_m3loss += float(stats.get("loss_m3", 0.0))
+            win_m3_hgnorm += head_grad_norm
             win_sloss += loss_stop_val
             win_swloss += loss_swap_val
             win_sw_D += float(stats["swap_mean_D"])
@@ -332,6 +466,12 @@ def main() -> None:
                 inf_pct = (stats["informative"] / max(1, stats["total_pairs"])) * 100.0
                 clip_pct = (win_clipped / max(1, win_count)) * 100.0
                 unm_str = f", unm_ce={win_uloss / win_count:.4f}" if args.unmatched_ce_weight > 0.0 else ""
+                m3_pct = (int(stats.get("m3_positions", 0)) / max(1, stats["unmatched_positions"])) * 100.0
+                m3_str = (
+                    f", m3={win_m3loss / win_count:.4f} [u'={m3_pct:.1f}%, hgn={win_m3_hgnorm / win_count:.3f}]"
+                    if m3_enabled
+                    else ""
+                )
                 sw_str = (
                     f", swap={win_swloss / win_count:.4f} "
                     f"[D={win_sw_D / win_count:+.2f}, sig={win_sw_sig / win_count:.3f}]"
@@ -342,7 +482,7 @@ def main() -> None:
                 print(
                     f"  step {global_step}/{total_steps} | "
                     f"loss={win_loss / win_count:.4f} "
-                    f"({mode_str}={win_mloss / win_count:.4f}{unm_str}, stop={win_sloss / win_count:.4f}{sw_str}) | "
+                    f"({mode_str}={win_mloss / win_count:.4f}{unm_str}{m3_str}, stop={win_sloss / win_count:.4f}{sw_str}) | "
                     f"matched={match_pct:.1f}% (inf={inf_pct:.1f}%) | "
                     f"gnorm={win_gnorm / win_count:.3f} (clip={clip_pct:.0f}%) | "
                     f"lr={lr_now:.2e} | eta={format_eta(t0, global_step, total_steps)}",
@@ -351,6 +491,8 @@ def main() -> None:
                 win_loss = 0.0
                 win_mloss = 0.0
                 win_uloss = 0.0
+                win_m3loss = 0.0
+                win_m3_hgnorm = 0.0
                 win_sloss = 0.0
                 win_swloss = 0.0
                 win_sw_D = 0.0
@@ -364,6 +506,9 @@ def main() -> None:
         if global_step >= total_steps:
             break
 
+    if lm_head_hook_handle is not None:
+        lm_head_hook_handle.remove()
+
     elapsed = time.time() - t0
     overall_match_rate = cum_sampled / max(1, cum_positions)
     overall_inf_among_pairs = cum_informative / max(1, cum_total_pairs)
@@ -376,6 +521,12 @@ def main() -> None:
             "prefix_len": int(args.prefix_len),
             "content_loss_mode": "only_prompt_swap" if args.only_prompt_swap else args.content_loss_mode,
             "unmatched_ce_weight": float(args.unmatched_ce_weight),
+            "m3_weight": float(args.m3_weight),
+            "m3_window": int(args.m3_window),
+            "m3_min_future": int(args.m3_min_future),
+            "m3_future_skip": int(args.m3_future_skip),
+            "m3_head_lr": float(m3_head_base_lr) if m3_enabled else 0.0,
+            "m3_head_init": str(args.m3_head_init) if m3_enabled else "none",
             "prompt_swap_weight": float(args.prompt_swap_weight),
             "prompt_swap_max_len": int(args.prompt_swap_max_len),
             "prompt_swap_beta": float(args.prompt_swap_beta),
@@ -390,6 +541,10 @@ def main() -> None:
             "overall_positions": cum_positions,
             "overall_covered_positions": cum_covered,
             "overall_unmatched_positions": cum_unmatched,
+            "overall_m3_positions": cum_m3_positions,
+            "overall_m3_unmatched_coverage": round(cum_m3_positions / max(1, cum_unmatched), 6) if m3_enabled else 0.0,
+            "overall_m3_mean_loss": round(cum_m3_loss_sum / max(1, cum_m3_steps), 6) if m3_enabled else 0.0,
+            "overall_m3_mean_head_grad_norm": round(cum_m3_hgnorm_sum / max(1, global_step), 6) if m3_enabled else 0.0,
             "overall_coverage_rate": round(cum_covered / max(1, cum_positions), 6),
             "overall_sampled_locations": cum_sampled,
             "overall_match_rate": round(overall_match_rate, 6),

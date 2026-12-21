@@ -52,6 +52,7 @@ def _model_specs_for_n(n: int, seed: int) -> list[tuple[str, str]]:
         ("Matched p=1 [Mismatch]", f"n3_matched_p1_b8_p0_s{seed}"),
         ("Matched p=2 [Partial]", f"n3_matched_p2_b16_p1024_s{seed}"),
         ("Matched p=3 [Universal], B16, P2048", f"n3_matched_p3_b16_p2048_s{seed}"),
+        ("Matched p=3 + M2 + M3, B16, P2048", f"n3_matched_p3_b16_p2048_m3_s{seed}"),
     ]
 
 
