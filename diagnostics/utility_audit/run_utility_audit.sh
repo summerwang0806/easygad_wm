@@ -448,12 +448,15 @@ if has_stage "soft_win_rate"; then
       continue
     fi
     echo "--- [Soft Win Rate] ${m} vs sft_u_clean_s42 ---"
-    run_gpu_guarded "${JUDGE_GPUS}" 68 python soft-win-rate/run_soft_win_rate.py \
-      --input-file "${IN_JSONL}" \
-      --reference-file "${REF_JSONL}" \
-      --results-dir "${SWR_CACHE}" \
-      --history-file "${SWR_HIST}" \
-      --judge-model-path "${JUDGE_MODEL}"
+    (
+      unset VLLM_USE_V1
+      run_gpu_guarded "${JUDGE_GPUS}" 68 python soft-win-rate/run_soft_win_rate.py \
+        --input-file "${IN_JSONL}" \
+        --reference-file "${REF_JSONL}" \
+        --results-dir "${SWR_CACHE}" \
+        --history-file "${SWR_HIST}" \
+        --judge-model-path "${JUDGE_MODEL}"
+    )
   done
 fi
 
