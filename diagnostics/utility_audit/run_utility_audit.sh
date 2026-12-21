@@ -368,12 +368,51 @@ fi
 # ------------------------------------------------------------------------------
 if has_stage "mt_bench_judge" || has_stage "mt_bench"; then
   echo "=== [Stage 4b] MT-Bench Local Qwen3-32B Judge (GPU ${JUDGE_GPUS}) ==="
+  # Auto-recover from abrupt server crashes: drop truncated half-written JSONL lines & dead-PID locks
+  python -c '
+import glob, json, os, shutil
+for lf in glob.glob("down/MT-Bench/results/**/.running.lock", recursive=True):
+    try:
+        pid = int(open(lf).read().strip() or "0")
+        if pid <= 0 or not os.path.exists("/proc/%d" % pid):
+            os.remove(lf)
+            print("[MT-Bench Clean] Removed stale lock:", lf)
+    except Exception:
+        pass
+for jf in glob.glob("down/MT-Bench/results/**/judge*.jsonl", recursive=True):
+    lines = open(jf, "r", encoding="utf-8", errors="replace").read().splitlines()
+    good, bad = [], 0
+    for l in lines:
+        if not l.strip():
+            continue
+        try:
+            json.loads(l)
+            good.append(l)
+        except Exception:
+            bad += 1
+    if bad > 0:
+        shutil.copy2(jf, jf + ".crash.bak")
+        with open(jf, "w", encoding="utf-8") as f:
+            f.write("\n".join(good) + ("\n" if good else ""))
+        print("[MT-Bench Clean] Trimmed %d truncated crash line(s) from %s (kept %d valid)" % (bad, jf, len(good)))
+'
   for m in ${MODELS}; do
     CKPT="$(resolve_model_path "${m}")"
     if [ ! -f "${CKPT}/config.json" ]; then
       continue
     fi
-    echo "--- [MT-Bench Judge] ${m} ---"
+    DONE_TURNS="$(python -c '
+import sys
+from pathlib import Path
+from diagnostics.utility_audit.summarize_utility_audit import parse_mt_bench_for_model
+r = parse_mt_bench_for_model(Path("down/MT-Bench/results"), sys.argv[1])
+print(r.get("scored_turns") or 0)
+' "${m}" 2>/dev/null || echo 0)"
+    if [ "${OVERWRITE}" != "1" ] && [ "${DONE_TURNS}" -ge 160 ] 2>/dev/null; then
+      echo "--- [MT-Bench Judge SKIP] ${m} already has ${DONE_TURNS}/160 turns ---"
+      continue
+    fi
+    echo "--- [MT-Bench Judge] ${m} (cached=${DONE_TURNS}/160) ---"
     if ! run_gpu_guarded "${JUDGE_GPUS}" 68 python down/MT-Bench/run_mt_bench.py \
       --judge-only \
       --model-path "${CKPT}" \

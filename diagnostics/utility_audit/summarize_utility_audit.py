@@ -136,20 +136,63 @@ def parse_dolly_ppl_report(report_md: Path) -> dict[str, Any]:
     return out
 
 
+def _recover_mt_judge_dir(j_dir: Path) -> tuple[float | None, float | None, float | None, int]:
+    """Recover exact single-bracket ratings (including trailing Markdown `**`) deduplicated by turn key."""
+    by_key: dict[str, float] = {}
+    j_file = j_dir / "judgments.jsonl"
+    e_file = j_dir / "judge_errors.jsonl"
+    if j_file.is_file():
+        for l in j_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not l.strip():
+                continue
+            try:
+                r = json.loads(l)
+            except Exception:
+                continue
+            if "key" in r and _num(r.get("score")) is not None:
+                by_key[str(r["key"])] = float(r["score"])
+    if e_file.is_file():
+        for l in e_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not l.strip():
+                continue
+            try:
+                r = json.loads(l)
+            except Exception:
+                continue
+            k = str(r.get("key", ""))
+            gen = r.get("generation") or {}
+            if not k or k in by_key or gen.get("finish_reason") != "stop":
+                continue
+            txt = str(gen.get("text", ""))
+            ms = list(re.finditer(r"\[\[\s*(\d+(?:\.\d+)?)\s*\]\]", txt))
+            if len(ms) == 1 and not txt[ms[0].end():].strip(" \t\r\n.!。*_`"):
+                sc = float(ms[0].group(1))
+                if 1.0 <= sc <= 10.0:
+                    by_key[k] = sc
+    if len(by_key) < 140:
+        return None, None, None, len(by_key)
+    overall = sum(by_key.values()) / len(by_key)
+    t1_vals = [v for k, v in by_key.items() if k.endswith(":1")]
+    t2_vals = [v for k, v in by_key.items() if k.endswith(":2")]
+    t1 = sum(t1_vals) / len(t1_vals) if t1_vals else None
+    t2 = sum(t2_vals) / len(t2_vals) if t2_vals else None
+    return overall, t1, t2, len(by_key)
+
+
 def parse_mt_bench_for_model(mt_results_dir: Path, model_name: str) -> dict[str, Any]:
-    """Find latest full MT-Bench summary.json whose directory prefix matches model_name."""
+    """Find latest full MT-Bench summary.json (or cached judge dir) matching model_name."""
     if not mt_results_dir.exists():
         return {}
     candidates: list[Path] = []
+    judge_dirs: list[Path] = []
     for d in sorted(mt_results_dir.iterdir()):
         if not d.is_dir():
             continue
         if d.name == model_name or d.name.startswith(f"{model_name}-"):
             candidates.extend(sorted(d.rglob("summary.json")))
-    if not candidates:
-        return {}
+            judge_dirs.extend(sorted(jd for jd in d.glob("judges/*") if jd.is_dir()))
 
-    # Prefer full (non-limited) runs with complete overall_score; fall back to latest
+    # Prefer full (non-limited) runs with complete overall_score; fall back to recovered judge dirs
     parsed_full: list[tuple[str, dict[str, Any]]] = []
     parsed_any: list[tuple[str, dict[str, Any]]] = []
     for p in candidates:
@@ -165,50 +208,10 @@ def parse_mt_bench_for_model(mt_results_dir: Path, model_name: str) -> dict[str,
         limited = bool(doc.get("limited_run", False))
         scored_turns = doc.get("scored_turns")
 
-        # Fallback: if turns hit strict [[rating]] parse error solely due to trailing Markdown bold `**`
-        # (e.g. `**Rating: [[1]]**`), recover exact single-bracket final ratings deduplicated by turn key.
-        if overall is None and not limited and len(p.parents) >= 2:
-            j_dir = p.parents[1]
-            j_file = j_dir / "judgments.jsonl"
-            e_file = j_dir / "judge_errors.jsonl"
-            by_key: dict[str, float] = {}
-            if j_file.is_file():
-                try:
-                    for l in j_file.read_text(encoding="utf-8").splitlines():
-                        if not l.strip():
-                            continue
-                        r = json.loads(l)
-                        if "key" in r and _num(r.get("score")) is not None:
-                            by_key[str(r["key"])] = float(r["score"])
-                except Exception:
-                    pass
-            if e_file.is_file():
-                try:
-                    for l in e_file.read_text(encoding="utf-8").splitlines():
-                        if not l.strip():
-                            continue
-                        r = json.loads(l)
-                        k = str(r.get("key", ""))
-                        gen = r.get("generation") or {}
-                        if not k or k in by_key or gen.get("finish_reason") != "stop":
-                            continue
-                        txt = str(gen.get("text", ""))
-                        ms = list(re.finditer(r"\[\[\s*(\d+(?:\.\d+)?)\s*\]\]", txt))
-                        if len(ms) == 1 and not txt[ms[0].end():].strip(" \t\r\n.!。*_`"):
-                            sc = float(ms[0].group(1))
-                            if 1.0 <= sc <= 10.0:
-                                by_key[k] = sc
-                except Exception:
-                    pass
-            if len(by_key) >= 140:
-                overall = sum(by_key.values()) / len(by_key)
-                scored_turns = len(by_key)
-                t1_vals = [v for k, v in by_key.items() if k.endswith(":1")]
-                t2_vals = [v for k, v in by_key.items() if k.endswith(":2")]
-                if t1_vals:
-                    t1 = sum(t1_vals) / len(t1_vals)
-                if t2_vals:
-                    t2 = sum(t2_vals) / len(t2_vals)
+        if overall is None and not limited and len(p.parents) >= 3:
+            rec_o, rec_t1, rec_t2, n_turns = _recover_mt_judge_dir(p.parents[2])
+            if rec_o is not None:
+                overall, t1, t2, scored_turns = rec_o, rec_t1, rec_t2, n_turns
 
         item = {
             "overall": overall,
@@ -221,6 +224,23 @@ def parse_mt_bench_for_model(mt_results_dir: Path, model_name: str) -> dict[str,
         parsed_any.append((ts, item))
         if not item["limited"] and item["overall"] is not None:
             parsed_full.append((ts, item))
+
+    if not parsed_full:
+        for jd in judge_dirs:
+            rec_o, rec_t1, rec_t2, n_turns = _recover_mt_judge_dir(jd)
+            if rec_o is not None:
+                parsed_full.append((
+                    str(jd.stat().st_mtime),
+                    {
+                        "overall": rec_o,
+                        "turn1": rec_t1,
+                        "turn2": rec_t2,
+                        "scored_turns": n_turns,
+                        "limited": False,
+                        "source": str(jd),
+                    },
+                ))
+
     if parsed_full:
         parsed_full.sort(key=lambda x: x[0])
         return parsed_full[-1][1]
