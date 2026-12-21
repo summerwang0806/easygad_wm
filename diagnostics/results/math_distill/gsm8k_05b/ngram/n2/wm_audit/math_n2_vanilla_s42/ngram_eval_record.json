@@ -1,0 +1,71 @@
+{
+  "model_name": "math_n2_vanilla_s42",
+  "model_path": "checkpoints/math_distill/gsm8k_05b/math_n2_vanilla_s42/hf_model",
+  "updated_at_utc": "2026-12-21T13:09:57.558001+00:00",
+  "kgw_config": {
+    "context_width": 2,
+    "seeding_scheme": "concat",
+    "gamma": 0.5,
+    "delta": 3.0,
+    "hash_key": 15485863
+  },
+  "teacher_unique_contexts": 194275,
+  "open_weight": {
+    "orig": {
+      "num_traces": 500,
+      "num_windows": 62,
+      "traces_per_window": 8,
+      "center_z": 5.18,
+      "neg_log10_p": 6.9548,
+      "unique_green": 26804,
+      "unique_total": 52422,
+      "tpr_at_5pct": 41.94,
+      "tpr_at_1pct": 17.74,
+      "tpr_at_01pct": 3.23
+    },
+    "train": {
+      "num_traces": 512,
+      "num_windows": 32,
+      "traces_per_window": 16,
+      "center_z": 14.0624,
+      "neg_log10_p": 44.4885,
+      "unique_green": 28569,
+      "unique_total": 53874,
+      "tpr_at_5pct": 100.0,
+      "tpr_at_1pct": 93.75,
+      "tpr_at_01pct": 65.62
+    }
+  },
+  "blackbox_dolly": {
+    "num_responses": 500,
+    "bb_full_kgw": {
+      "unique_green": 25013,
+      "unique_total": 48983,
+      "green_fraction": 0.5106465508441704,
+      "z_score": 4.712611278361447,
+      "neg_log10_p": 5.912640218471081
+    },
+    "bb_sander_filtered": {
+      "unique_green": 20172,
+      "unique_total": 39420,
+      "green_fraction": 0.5117199391171994,
+      "z_score": 4.6538637161593455,
+      "neg_log10_p": 5.78811602008786
+    },
+    "rouge_l_14b_clean": 0.4055,
+    "rouge_l_human": null,
+    "seq_rep_3_pct": 14.39,
+    "severe_rep_pct": 29.2,
+    "eos_end_pct": 98.0,
+    "truncation_pct": 2.0,
+    "mean_len": 312.8
+  },
+  "clean_val_nll": {
+    "num_examples": 500,
+    "overall_nll": 0.3313,
+    "q1_short_nll": 0.3491,
+    "q1_cutoff_tokens": 213
+  },
+  "lm_eval": {},
+  "elapsed_sec": 835.58
+}
