@@ -165,18 +165,50 @@ def parse_mt_bench_for_model(mt_results_dir: Path, model_name: str) -> dict[str,
         limited = bool(doc.get("limited_run", False))
         scored_turns = doc.get("scored_turns")
 
-        # Fallback: if 1-2 turns hit strict [[rating]] parse error (e.g. 159/160), compute mean of cached valid judgments
+        # Fallback: if turns hit strict [[rating]] parse error solely due to trailing Markdown bold `**`
+        # (e.g. `**Rating: [[1]]**`), recover exact single-bracket final ratings deduplicated by turn key.
         if overall is None and not limited and len(p.parents) >= 2:
-            j_file = p.parents[1] / "judgments.jsonl"
+            j_dir = p.parents[1]
+            j_file = j_dir / "judgments.jsonl"
+            e_file = j_dir / "judge_errors.jsonl"
+            by_key: dict[str, float] = {}
             if j_file.is_file():
                 try:
-                    j_rows = [json.loads(l) for l in j_file.read_text(encoding="utf-8").splitlines() if l.strip()]
-                    vals = [float(r["score"]) for r in j_rows if "score" in r and _num(r["score"]) is not None]
-                    if len(vals) >= 150:
-                        overall = sum(vals) / len(vals)
-                        scored_turns = len(vals)
+                    for l in j_file.read_text(encoding="utf-8").splitlines():
+                        if not l.strip():
+                            continue
+                        r = json.loads(l)
+                        if "key" in r and _num(r.get("score")) is not None:
+                            by_key[str(r["key"])] = float(r["score"])
                 except Exception:
                     pass
+            if e_file.is_file():
+                try:
+                    for l in e_file.read_text(encoding="utf-8").splitlines():
+                        if not l.strip():
+                            continue
+                        r = json.loads(l)
+                        k = str(r.get("key", ""))
+                        gen = r.get("generation") or {}
+                        if not k or k in by_key or gen.get("finish_reason") != "stop":
+                            continue
+                        txt = str(gen.get("text", ""))
+                        ms = list(re.finditer(r"\[\[\s*(\d+(?:\.\d+)?)\s*\]\]", txt))
+                        if len(ms) == 1 and not txt[ms[0].end():].strip(" \t\r\n.!。*_`"):
+                            sc = float(ms[0].group(1))
+                            if 1.0 <= sc <= 10.0:
+                                by_key[k] = sc
+                except Exception:
+                    pass
+            if len(by_key) >= 140:
+                overall = sum(by_key.values()) / len(by_key)
+                scored_turns = len(by_key)
+                t1_vals = [v for k, v in by_key.items() if k.endswith(":1")]
+                t2_vals = [v for k, v in by_key.items() if k.endswith(":2")]
+                if t1_vals:
+                    t1 = sum(t1_vals) / len(t1_vals)
+                if t2_vals:
+                    t2 = sum(t2_vals) / len(t2_vals)
 
         item = {
             "overall": overall,
