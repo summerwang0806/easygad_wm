@@ -1,0 +1,79 @@
+{
+  "model_name": "n1_matched_p1_b16_p256_k4_m3_s42",
+  "model_path": "checkpoints/warmup_debias_ngram/n1_matched_p1_b16_p256_k4_m3_s42/hf_model",
+  "updated_at_utc": "2026-12-21T10:19:01.790066+00:00",
+  "kgw_config": {
+    "context_width": 1,
+    "seeding_scheme": "concat",
+    "gamma": 0.5,
+    "delta": 3.0,
+    "hash_key": 15485863
+  },
+  "teacher_unique_contexts": 48357,
+  "open_weight": {
+    "orig": {
+      "num_traces": 500,
+      "num_windows": 62,
+      "traces_per_window": 8,
+      "center_z": 1.2024,
+      "neg_log10_p": 0.9408,
+      "unique_green": 30042,
+      "unique_total": 59790,
+      "tpr_at_5pct": 3.23,
+      "tpr_at_1pct": 0.0,
+      "tpr_at_01pct": 0.0
+    },
+    "train": {
+      "num_traces": 512,
+      "num_windows": 32,
+      "traces_per_window": 16,
+      "center_z": 0.037,
+      "neg_log10_p": 0.3141,
+      "unique_green": 29544,
+      "unique_total": 59079,
+      "tpr_at_5pct": 0.0,
+      "tpr_at_1pct": 0.0,
+      "tpr_at_01pct": 0.0
+    }
+  },
+  "blackbox_dolly": {
+    "num_responses": 500,
+    "bb_full_kgw": {
+      "unique_green": 19025,
+      "unique_total": 38119,
+      "green_fraction": 0.4990949395314673,
+      "z_score": -0.35340959898893504,
+      "neg_log10_p": 0.1951049225878186
+    },
+    "bb_sander_filtered": {
+      "unique_green": 18942,
+      "unique_total": 37987,
+      "green_fraction": 0.49864427304077713,
+      "z_score": -0.5284692551132145,
+      "neg_log10_p": 0.1540260903072758
+    },
+    "rouge_l_14b_clean": 0.2625,
+    "rouge_l_human": null,
+    "seq_rep_3_pct": 8.61,
+    "severe_rep_pct": 7.4,
+    "eos_end_pct": 97.8,
+    "truncation_pct": 2.2,
+    "mean_len": 209.6
+  },
+  "clean_val_nll": {
+    "num_examples": 500,
+    "overall_nll": 1.3796,
+    "q1_short_nll": 1.0432,
+    "q1_cutoff_tokens": 80
+  },
+  "lm_eval": {
+    "arc_easy": 60.73,
+    "hellaswag": 51.05,
+    "piqa": 70.18,
+    "boolq": 65.11,
+    "avg4": 61.77,
+    "lambada_acc": 45.88,
+    "lambada_ppl": 14.09
+  },
+  "elapsed_sec": 3181.61
+}

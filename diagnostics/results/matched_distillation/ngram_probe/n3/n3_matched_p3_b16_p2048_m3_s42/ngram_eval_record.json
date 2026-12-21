@@ -1,0 +1,79 @@
+{
+  "model_name": "n3_matched_p3_b16_p2048_m3_s42",
+  "model_path": "checkpoints/warmup_debias_ngram/n3_matched_p3_b16_p2048_m3_s42/hf_model",
+  "updated_at_utc": "2026-12-21T10:04:59.164716+00:00",
+  "kgw_config": {
+    "context_width": 3,
+    "seeding_scheme": "concat",
+    "gamma": 0.5,
+    "delta": 3.0,
+    "hash_key": 15485863
+  },
+  "teacher_unique_contexts": 1880280,
+  "open_weight": {
+    "orig": {
+      "num_traces": 500,
+      "num_windows": 62,
+      "traces_per_window": 8,
+      "center_z": 1.0161,
+      "neg_log10_p": 0.8102,
+      "unique_green": 52905,
+      "unique_total": 105480,
+      "tpr_at_5pct": 6.45,
+      "tpr_at_1pct": 1.61,
+      "tpr_at_01pct": 0.0
+    },
+    "train": {
+      "num_traces": 512,
+      "num_windows": 32,
+      "traces_per_window": 16,
+      "center_z": 0.3033,
+      "neg_log10_p": 0.4193,
+      "unique_green": 53332,
+      "unique_total": 106565,
+      "tpr_at_5pct": 3.12,
+      "tpr_at_1pct": 0.0,
+      "tpr_at_01pct": 0.0
+    }
+  },
+  "blackbox_dolly": {
+    "num_responses": 500,
+    "bb_full_kgw": {
+      "unique_green": 35153,
+      "unique_total": 70218,
+      "green_fraction": 0.5006266199549972,
+      "z_score": 0.3320920235108392,
+      "neg_log10_p": 0.4319040612397296
+    },
+    "bb_sander_filtered": {
+      "unique_green": 16799,
+      "unique_total": 33606,
+      "green_fraction": 0.4998809736356603,
+      "z_score": -0.043639681820966794,
+      "neg_log10_p": 0.2861700587606329
+    },
+    "rouge_l_14b_clean": 0.2607,
+    "rouge_l_human": null,
+    "seq_rep_3_pct": 5.42,
+    "severe_rep_pct": 5.4,
+    "eos_end_pct": 97.6,
+    "truncation_pct": 2.4,
+    "mean_len": 191.9
+  },
+  "clean_val_nll": {
+    "num_examples": 500,
+    "overall_nll": 1.3004,
+    "q1_short_nll": 1.0003,
+    "q1_cutoff_tokens": 80
+  },
+  "lm_eval": {
+    "arc_easy": 58.88,
+    "hellaswag": 51.41,
+    "piqa": 70.13,
+    "boolq": 66.54,
+    "avg4": 61.74,
+    "lambada_acc": 48.48,
+    "lambada_ppl": 12.52
+  },
+  "elapsed_sec": 2355.26
+}
