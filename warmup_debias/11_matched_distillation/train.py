@@ -142,6 +142,36 @@ def main() -> None:
         help="Separate gradient clip norm for M3 prediction head W so backbone grad_clip is unaffected",
     )
     parser.add_argument(
+        "--pair-dedupe",
+        choices=["none", "distinct", "canonical"],
+        default="none",
+        help="M3 Balanced Pair-Graph deduplication: none (legacy), distinct (without replacement), or canonical (unique undirected edges)",
+    )
+    parser.add_argument(
+        "--pair-degree-norm",
+        choices=["none", "inv_sqrt", "inv_max", "sinkhorn"],
+        default="none",
+        help="M3 structural degree balancing on the batch pair graph (strictly target-free, preserves exact watermark invariance)",
+    )
+    parser.add_argument(
+        "--pair-sinkhorn-iters",
+        type=int,
+        default=5,
+        help="Fixed Sinkhorn-Knopp balancing iterations when --pair-degree-norm=sinkhorn (default 5)",
+    )
+    parser.add_argument(
+        "--pair-prefix-balance",
+        choices=["none", "ht_sqrt", "ht_clipped", "auto_kl_df", "df_pow"],
+        default="none",
+        help="M3 self-adaptive corpus prefix rebalancing (all modes strictly target-free; ht_sqrt/ht_clipped/auto_kl_df are parameter-free)",
+    )
+    parser.add_argument(
+        "--pair-df-alpha",
+        type=float,
+        default=0.0,
+        help="Explicit DF exponent used only when --pair-prefix-balance=df_pow (default 0.0)",
+    )
+    parser.add_argument(
         "--prompt-swap-weight",
         type=float,
         default=0.0,
@@ -250,6 +280,24 @@ def main() -> None:
     warmup_steps = int(total_steps * args.warmup_ratio)
 
     m3_enabled = args.m3_weight > 0.0
+    prefix_balance_weights, prefix_balance_meta = loss_mod.compute_corpus_prefix_balance_weights(
+        ds,
+        eos_id,
+        include_first_token=include_first,
+        prefix_len=args.prefix_len,
+        mode=args.pair_prefix_balance,
+        batch_size=args.batch_size,
+        match_pool_size=args.match_pool_size,
+        seed=args.seed,
+        df_alpha=args.pair_df_alpha,
+    )
+    if args.pair_dedupe != "none" or args.pair_degree_norm != "none" or args.pair_prefix_balance != "none":
+        print(
+            f"[11_matched] M3 Pair-Graph enabled: dedupe={args.pair_dedupe}, "
+            f"degree_norm={args.pair_degree_norm} (sinkhorn_iters={args.pair_sinkhorn_iters}), "
+            f"prefix_balance={prefix_balance_meta}",
+            flush=True,
+        )
     m3_head: torch.nn.Linear | None = None
     m3_e0_centered: torch.Tensor | None = None
     m3_head_base_lr = args.m3_head_lr if args.m3_head_lr > 0.0 else args.lr
@@ -335,6 +383,8 @@ def main() -> None:
     cum_sampled = 0
     cum_total_pairs = 0
     cum_informative = 0
+    cum_dup_removed = 0
+    max_node_deg_seen = 0
     cum_swap_pairs = 0
     cum_swap_skipped = 0
     cum_swap_total_ex = 0
@@ -391,11 +441,17 @@ def main() -> None:
                     prompt_swap_require_boundary=ps_require_boundary,
                     only_prompt_swap=args.only_prompt_swap,
                     prefix_len=args.prefix_len,
+                    pair_dedupe=args.pair_dedupe,
+                    pair_degree_norm=args.pair_degree_norm,
+                    pair_sinkhorn_iters=args.pair_sinkhorn_iters,
+                    prefix_weights=prefix_balance_weights,
                     rng=pair_rng,
                     swap_rng=swap_rng,
                     device=device,
                 )
             )
+            cum_dup_removed += int(stats.get("duplicate_pairs_removed", 0))
+            max_node_deg_seen = max(max_node_deg_seen, int(stats.get("max_node_degree", 0)))
 
             lr_now = build_cosine_lr(
                 global_step,
@@ -527,6 +583,12 @@ def main() -> None:
             "m3_future_skip": int(args.m3_future_skip),
             "m3_head_lr": float(m3_head_base_lr) if m3_enabled else 0.0,
             "m3_head_init": str(args.m3_head_init) if m3_enabled else "none",
+            "pair_dedupe": str(args.pair_dedupe),
+            "pair_degree_norm": str(args.pair_degree_norm),
+            "pair_sinkhorn_iters": int(args.pair_sinkhorn_iters),
+            "pair_prefix_balance": prefix_balance_meta,
+            "overall_duplicate_pairs_removed": cum_dup_removed,
+            "overall_max_node_degree": max_node_deg_seen,
             "prompt_swap_weight": float(args.prompt_swap_weight),
             "prompt_swap_max_len": int(args.prompt_swap_max_len),
             "prompt_swap_beta": float(args.prompt_swap_beta),

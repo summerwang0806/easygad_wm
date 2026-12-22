@@ -118,11 +118,17 @@ class MatchedPairPlan:
     eligible_rows: list[int] = field(default_factory=list)
     eligible_cols: list[int] = field(default_factory=list)
     eligible_targets: list[int] = field(default_factory=list)
+    pair_weights: list[float] = field(default_factory=list)
+    total_weight: float = 0.0
+    equal_weight: float = 0.0
+    duplicate_pairs_removed: int = 0
+    max_node_degree: int = 0
+    effective_weight_entropy: float = 0.0
 
     def covered_position_set(self) -> set[tuple[int, int]]:
         return set(zip(self.rows[::2], self.cols[::2]))
 
-    def stats_dict(self) -> dict[str, int]:
+    def stats_dict(self) -> dict[str, Any]:
         covered = len(self.covered_position_set())
         return {
             "positions": self.positions,
@@ -132,7 +138,271 @@ class MatchedPairPlan:
             "total_pairs": self.total_pairs,
             "informative": self.informative_pairs,
             "different_prefix": self.different_prefix,
+            "duplicate_pairs_removed": self.duplicate_pairs_removed,
+            "max_node_degree": self.max_node_degree,
+            "effective_weight_entropy": self.effective_weight_entropy,
         }
+
+
+def compute_corpus_prefix_balance_weights(
+    dataset: Any,
+    eos_id: int,
+    *,
+    include_first_token: bool = True,
+    prefix_len: int = 1,
+    mode: str = "none",
+    batch_size: int = 16,
+    match_pool_size: int = 0,
+    seed: int = 42,
+    df_alpha: float = 0.0,
+) -> tuple[dict[Any, float] | None, dict[str, Any]]:
+    """Compute strictly target-free, prefix-only rebalancing weights on CPU before training.
+
+    All statistics depend ONLY on predecessor n-gram prefixes `u` and response-level
+    co-occurrence structure (never on successor target tokens `y`), guaranteeing exact
+    watermark bias cancellation (`max |gb| == 0`).
+
+    Modes:
+      - `none`      : disabled (returns None).
+      - `ht_sqrt`   : parameter-free variance-stabilized Horvitz-Thompson `c_hat(u)^(-1/2)`,
+                      where `c_hat(u) = (covered_pos(u) + 1) / (total_pos(u) + 1)`.
+      - `ht_clipped`: parameter-free inverse propensity `1 / c_hat(u)` with automatic ESS
+                      cap so effective sample size stays >= 50% of covered positions.
+      - `auto_kl_df`: parameter-free moment-matched `DF(u)^(-alpha*)`, solving the unique
+                      1D convex `alpha* in [0, 0.75]` minimizing KL(q_corpus || q_weighted).
+      - `df_pow`    : explicit `DF(u)^(-df_alpha)` (for sensitivity ablation).
+    """
+    valid_modes = ("none", "ht_sqrt", "ht_clipped", "auto_kl_df", "df_pow")
+    if mode not in valid_modes:
+        raise ValueError(f"Unsupported prefix_balance mode={mode!r}; expected one of {valid_modes}")
+    if mode == "none":
+        return None, {"prefix_balance_mode": "none", "solved_alpha": 0.0}
+
+    pos_counts: Counter[Any] = Counter()
+    doc_freq: Counter[Any] = Counter()
+    ex_prefix_counts: list[Counter[Any]] = []
+    for example in dataset:
+        tokens = example.cond_input_ids
+        start = len(tokens) - example.response_len
+        start = max(prefix_len, start) if include_first_token else start + prefix_len
+        c_ex: Counter[Any] = Counter()
+        if prefix_len == 1:
+            for t in range(start, len(tokens)):
+                if tokens[t] == eos_id or tokens[t - 1] == eos_id:
+                    continue
+                c_ex[tokens[t - 1]] += 1
+        else:
+            for t in range(start, len(tokens)):
+                if tokens[t] == eos_id:
+                    continue
+                win = tokens[t - prefix_len : t]
+                if eos_id in win:
+                    continue
+                c_ex[tuple(win)] += 1
+        ex_prefix_counts.append(c_ex)
+        pos_counts.update(c_ex)
+        doc_freq.update(c_ex.keys())
+
+    if not pos_counts:
+        return None, {"prefix_balance_mode": mode, "solved_alpha": 0.0}
+
+    # Fast target-free structural dry-run of the exact batch sampler to obtain
+    # empirical structural coverage M(u) per prefix u (never inspects target y).
+    cov_counts: Counter[Any] = Counter()
+    if mode in ("ht_sqrt", "ht_clipped", "auto_kl_df"):
+        gen = torch.Generator()
+        gen.manual_seed(int(seed))
+        if match_pool_size > 0 and len(dataset) >= batch_size:
+            dry_sampler: Any = PrefixBatchSampler(
+                dataset,
+                batch_size,
+                match_pool_size,
+                gen,
+                eos_id,
+                include_first_token,
+                prefix_len=prefix_len,
+            )
+        else:
+            dry_sampler = torch.utils.data.BatchSampler(
+                torch.utils.data.RandomSampler(dataset, generator=gen),
+                min(batch_size, len(dataset)),
+                drop_last=(len(dataset) >= batch_size),
+            )
+        for batch_idxs in dry_sampler:
+            p_docs: Counter[Any] = Counter()
+            p_pos: Counter[Any] = Counter()
+            for idx in batch_idxs:
+                c_ex = ex_prefix_counts[idx]
+                for u, cnt in c_ex.items():
+                    p_docs[u] += 1
+                    p_pos[u] += cnt
+            for u, n_docs in p_docs.items():
+                if n_docs >= 2:
+                    cov_counts[u] += p_pos[u]
+
+    covered_keys = [u for u, c in cov_counts.items() if c > 0] if cov_counts else list(pos_counts.keys())
+    meta: dict[str, Any] = {
+        "prefix_balance_mode": mode,
+        "num_unique_prefixes": len(pos_counts),
+        "num_covered_prefixes": len(covered_keys),
+        "solved_alpha": 0.0,
+    }
+
+    raw_weights: dict[Any, float] = {}
+    if mode == "df_pow":
+        alpha = float(df_alpha)
+        meta["solved_alpha"] = alpha
+        for u, df in doc_freq.items():
+            raw_weights[u] = float(df) ** (-alpha)
+    elif mode == "ht_sqrt":
+        for u, tot in pos_counts.items():
+            c_hat = (float(cov_counts.get(u, 0)) + 1.0) / (float(tot) + 1.0)
+            raw_weights[u] = 1.0 / math.sqrt(c_hat)
+    elif mode == "ht_clipped":
+        inv_c: dict[Any, float] = {}
+        for u, tot in pos_counts.items():
+            c_hat = (float(cov_counts.get(u, 0)) + 1.0) / (float(tot) + 1.0)
+            inv_c[u] = 1.0 / c_hat
+        # Parameter-free automatic ESS cap: find largest cap so weighted ESS >= 0.5 * N_cov
+        cov_vals = sorted((inv_c[u], cov_counts.get(u, 1)) for u in covered_keys)
+        total_cov = float(sum(cnt for _, cnt in cov_vals))
+        lo_cap, hi_cap = 1.0, max((v for v, _ in cov_vals), default=1.0)
+        for _ in range(30):
+            mid = 0.5 * (lo_cap + hi_cap)
+            sw = 0.0
+            sw2 = 0.0
+            for v, cnt in cov_vals:
+                wv = mid if v > mid else v
+                sw += cnt * wv
+                sw2 += cnt * wv * wv
+            ess_ratio = ((sw * sw) / max(sw2, 1e-12)) / max(total_cov, 1.0)
+            if ess_ratio >= 0.5:
+                lo_cap = mid
+            else:
+                hi_cap = mid
+        cap_val = lo_cap
+        meta["auto_ess_cap"] = round(cap_val, 4)
+        for u, v in inv_c.items():
+            raw_weights[u] = min(v, cap_val)
+    elif mode == "auto_kl_df":
+        # Solve unique 1D convex alpha* in [0, 0.75] minimizing KL(q_corpus || q_weighted(alpha))
+        # over covered prefixes, where q_corpus(u) ~ pos_counts[u] and q_weighted(u) ~ cov_counts[u] * DF(u)^(-alpha).
+        tot_p = float(sum(pos_counts[u] for u in covered_keys))
+        q_c = [float(pos_counts[u]) / max(tot_p, 1.0) for u in covered_keys]
+        e_u = [float(cov_counts.get(u, 1)) for u in covered_keys]
+        log_df = [math.log(max(1, doc_freq[u])) for u in covered_keys]
+
+        def kl_obj(alpha_v: float) -> float:
+            # KL(q_c || q_w) = const + log(sum_u e_u * df_u^(-a)) - sum_u q_c(u) * (log(e_u) - a*log(df_u))
+            ws = [e * math.exp(-alpha_v * ldf) for e, ldf in zip(e_u, log_df)]
+            z = sum(ws)
+            if z <= 0.0:
+                return 1e9
+            kl = 0.0
+            for qc, w in zip(q_c, ws):
+                if qc > 0.0:
+                    kl += qc * math.log(qc / max(w / z, 1e-30))
+            return kl
+
+        a_lo, a_hi = 0.0, 0.75
+        phi = (math.sqrt(5.0) - 1.0) / 2.0
+        c1 = a_hi - phi * (a_hi - a_lo)
+        c2 = a_lo + phi * (a_hi - a_lo)
+        f1, f2 = kl_obj(c1), kl_obj(c2)
+        for _ in range(36):
+            if f1 < f2:
+                a_hi = c2
+                c2, f2 = c1, f1
+                c1 = a_hi - phi * (a_hi - a_lo)
+                f1 = kl_obj(c1)
+            else:
+                a_lo = c1
+                c1, f1 = c2, f2
+                c2 = a_lo + phi * (a_hi - a_lo)
+                f2 = kl_obj(c2)
+        alpha_star = 0.5 * (a_lo + a_hi)
+        meta["solved_alpha"] = round(alpha_star, 6)
+        meta["kl_before"] = round(kl_obj(0.0), 6)
+        meta["kl_after"] = round(kl_obj(alpha_star), 6)
+        for u, df in doc_freq.items():
+            raw_weights[u] = float(df) ** (-alpha_star)
+
+    # Normalize weights so mean weight over structurally covered positions is exactly 1.0
+    if cov_counts:
+        w_sum = sum(raw_weights.get(u, 1.0) * cnt for u, cnt in cov_counts.items())
+        n_sum = float(sum(cov_counts.values()))
+    else:
+        w_sum = sum(raw_weights.get(u, 1.0) * cnt for u, cnt in pos_counts.items())
+        n_sum = float(sum(pos_counts.values()))
+    mean_w = w_sum / max(n_sum, 1.0)
+    if mean_w > 0.0:
+        for u in raw_weights:
+            raw_weights[u] /= mean_w
+    meta["weight_min"] = round(min(raw_weights.values()), 4) if raw_weights else 1.0
+    meta["weight_max"] = round(max(raw_weights.values()), 4) if raw_weights else 1.0
+    return raw_weights, meta
+
+
+def _compute_structural_edge_weights(
+    edges: list[tuple[tuple[int, int], tuple[int, int], Any]],
+    *,
+    degree_norm: str = "none",
+    sinkhorn_iters: int = 5,
+    prefix_weights: dict[Any, float] | None = None,
+) -> tuple[list[float], int, float]:
+    """Compute strictly target-free structural edge weights on the batch pair graph."""
+    if not edges:
+        return [], 0, 0.0
+    deg: Counter[tuple[int, int]] = Counter()
+    for p1, p2, _ in edges:
+        deg[p1] += 1
+        deg[p2] += 1
+    max_deg = max(deg.values()) if deg else 0
+
+    if degree_norm == "none":
+        weights = [
+            float(prefix_weights.get(u, 1.0)) if prefix_weights is not None else 1.0
+            for _, _, u in edges
+        ]
+    elif degree_norm == "inv_sqrt":
+        weights = [
+            (float(prefix_weights.get(u, 1.0)) if prefix_weights is not None else 1.0)
+            / math.sqrt(float(deg[p1] * deg[p2]))
+            for p1, p2, u in edges
+        ]
+    elif degree_norm == "inv_max":
+        weights = [
+            (float(prefix_weights.get(u, 1.0)) if prefix_weights is not None else 1.0)
+            / float(max(deg[p1], deg[p2]))
+            for p1, p2, u in edges
+        ]
+    elif degree_norm == "sinkhorn":
+        # Symmetric Sinkhorn-Knopp doubly-stochastic balancing toward target node marginal c(p) = prefix_weight(u).
+        node_target: dict[tuple[int, int], float] = {}
+        for p1, p2, u in edges:
+            t_val = float(prefix_weights.get(u, 1.0)) if prefix_weights is not None else 1.0
+            node_target[p1] = t_val
+            node_target[p2] = t_val
+        weights = [1.0] * len(edges)
+        n_iters = max(1, int(sinkhorn_iters))
+        for _ in range(n_iters):
+            node_sum: dict[tuple[int, int], float] = defaultdict(float)
+            for (p1, p2, _), w in zip(edges, weights):
+                node_sum[p1] += w
+                node_sum[p2] += w
+            for idx, (p1, p2, _) in enumerate(edges):
+                s1 = max(node_sum[p1], 1e-12)
+                s2 = max(node_sum[p2], 1e-12)
+                weights[idx] *= math.sqrt((node_target[p1] / s1) * (node_target[p2] / s2))
+    else:
+        raise ValueError(f"Unsupported degree_norm={degree_norm!r}")
+
+    w_tot = sum(weights)
+    if w_tot > 0.0:
+        ent = -sum((w / w_tot) * math.log(max(w / w_tot, 1e-30)) for w in weights if w > 0.0)
+    else:
+        ent = 0.0
+    return weights, max_deg, ent
 
 
 def build_matched_pair_plan(
@@ -146,12 +416,16 @@ def build_matched_pair_plan(
     include_first_token: bool = True,
     random_control: bool = False,
     prefix_len: int = 1,
+    pair_dedupe: str = "none",
+    pair_degree_norm: str = "none",
+    pair_sinkhorn_iters: int = 5,
+    prefix_weights: dict[Any, float] | None = None,
 ) -> MatchedPairPlan:
     """Match cross-response positions sharing the same n-gram predecessor window on CPU.
 
-    Partner selection is performed strictly before reading successor tokens.
-    When `prefix_len == 1` (default), matches on the single predecessor token `prev`.
-    When `prefix_len >= 2`, matches on the exact n-gram tuple `(x[t-n+1], ..., x[t])`.
+    Partner selection and structural pair-graph balancing (`pair_dedupe`, `pair_degree_norm`,
+    `prefix_weights`) are performed strictly BEFORE reading successor target tokens `y`,
+    guaranteeing exact zero-watermark invariance (`max |gb| == 0`).
     """
     if labels.ndim != 2:
         raise ValueError(f"Expected 2D labels [B, T], got shape {tuple(labels.shape)}")
@@ -159,6 +433,10 @@ def build_matched_pair_plan(
         raise ValueError(f"num_partners must be >= 1, got {num_partners}")
     if prefix_len < 1:
         raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
+    if pair_dedupe not in ("none", "distinct", "canonical"):
+        raise ValueError(f"Unsupported pair_dedupe={pair_dedupe!r}")
+    if pair_degree_norm not in ("none", "inv_sqrt", "inv_max", "sinkhorn"):
+        raise ValueError(f"Unsupported pair_degree_norm={pair_degree_norm!r}")
     if include_first_token and input_ids is None:
         raise ValueError("input_ids [B, T] is required when include_first_token=True")
     if input_ids is not None and input_ids.shape != labels.shape:
@@ -209,16 +487,33 @@ def build_matched_pair_plan(
 
     left: list[tuple[int, int]] = []
     right: list[tuple[int, int]] = []
+    edge_keys: list[Any] = []
     sampled_locations = 0
-    for rows_map in groups.values():
+    for prev_key, rows_map in groups.items():
         if len(rows_map) < 2:
             continue
         for row, locations in rows_map.items():
             sampled_locations += len(locations)
             others = [pos for r, items in rows_map.items() if r != row for pos in items]
-            for _ in range(num_partners):
-                left.extend(locations)
-                right.extend(rng.choices(others, k=len(locations)))
+            if pair_dedupe == "none":
+                for _ in range(num_partners):
+                    left.extend(locations)
+                    right.extend(rng.choices(others, k=len(locations)))
+                    edge_keys.extend([prev_key] * len(locations))
+            else:
+                n_oth = len(others)
+                k_eff = min(num_partners, n_oth)
+                for loc in locations:
+                    if k_eff == n_oth:
+                        picked = list(others)
+                    elif k_eff == 1:
+                        picked = [others[rng.randrange(n_oth)]]
+                    else:
+                        picked = rng.sample(others, k_eff)
+                    for partner in picked:
+                        left.append(loc)
+                        right.append(partner)
+                        edge_keys.append(prev_key)
 
     if random_control and left:
         blocks: dict[tuple[int, int], list[int]] = defaultdict(list)
@@ -230,22 +525,67 @@ def build_matched_pair_plan(
             for k, val in zip(idxs, vals):
                 right[k] = val
 
+    # Optional canonical undirected edge deduplication (strictly before inspecting targets y)
+    dup_removed = 0
+    if pair_dedupe == "canonical" and left:
+        seen_edges: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+        u_left: list[tuple[int, int]] = []
+        u_right: list[tuple[int, int]] = []
+        u_keys: list[Any] = []
+        for p1, p2, pk in zip(left, right, edge_keys):
+            e_canon = (p1, p2) if p1 <= p2 else (p2, p1)
+            if e_canon in seen_edges:
+                dup_removed += 1
+                continue
+            seen_edges.add(e_canon)
+            u_left.append(e_canon[0])
+            u_right.append(e_canon[1])
+            u_keys.append(pk)
+        left, right, edge_keys = u_left, u_right, u_keys
+
+    use_weights = (pair_degree_norm != "none") or (prefix_weights is not None)
+    if use_weights and left:
+        struct_edges = list(zip(left, right, edge_keys))
+        struct_weights, max_deg, weight_ent = _compute_structural_edge_weights(
+            struct_edges,
+            degree_norm=pair_degree_norm,
+            sinkhorn_iters=pair_sinkhorn_iters,
+            prefix_weights=prefix_weights,
+        )
+    else:
+        struct_weights = []
+        deg_c: Counter[tuple[int, int]] = Counter()
+        for p1, p2 in zip(left, right):
+            deg_c[p1] += 1
+            deg_c[p2] += 1
+        max_deg = max(deg_c.values()) if deg_c else 0
+        weight_ent = math.log(len(left)) if left else 0.0
+
     e_rows: list[int] = []
     e_cols: list[int] = []
     e_toks: list[int] = []
+    e_weights: list[float] = []
+    total_weight = 0.0
+    equal_weight = 0.0
     mismatched = 0
-    for (i, t), (j, s) in zip(left, right):
+    for idx, ((i, t), (j, s)) in enumerate(zip(left, right)):
         if prefix_len == 1:
             mismatched += int(prev_src[i][t] != prev_src[j][s])
         else:
             mismatched += int(
                 prev_src[i][t - prefix_len + 1 : t + 1] != prev_src[j][s - prefix_len + 1 : s + 1]
             )
+        w_e = struct_weights[idx] if use_weights else 1.0
+        total_weight += w_e
         a, b = y_cpu[i][t + 1], y_cpu[j][s + 1]
         if a != b:
             e_rows.extend((i, i, j, j))
             e_cols.extend((t, t, s, s))
             e_toks.extend((a, b, b, a))
+            if use_weights:
+                e_weights.append(w_e)
+        else:
+            equal_weight += w_e
 
     return MatchedPairPlan(
         positions=n_positions,
@@ -259,6 +599,12 @@ def build_matched_pair_plan(
         eligible_rows=eligible_rows,
         eligible_cols=eligible_cols,
         eligible_targets=eligible_targets,
+        pair_weights=e_weights,
+        total_weight=total_weight,
+        equal_weight=equal_weight,
+        duplicate_pairs_removed=dup_removed,
+        max_node_degree=max_deg,
+        effective_weight_entropy=weight_ent,
     )
 
 
@@ -273,6 +619,10 @@ def compute_matched_loss_from_scores(
         return zero_anchor * 0.0 + const
     scores = scores_flat.float().reshape(-1, 4)
     margin = (scores[:, 0] - scores[:, 1]) + (scores[:, 2] - scores[:, 3])
+    if plan.pair_weights:
+        w = torch.tensor(plan.pair_weights, device=scores.device, dtype=torch.float32)
+        denom = max(float(plan.total_weight), 1e-12)
+        return ((F.softplus(-margin) * w).sum() + float(plan.equal_weight) * LOG2) / denom
     equal_term = (plan.total_pairs - plan.informative_pairs) * LOG2
     return (F.softplus(-margin).sum() + equal_term) / float(plan.total_pairs)
 
@@ -289,7 +639,11 @@ def matched_loss(
     include_first_token: bool = False,
     random_control: bool = False,
     prefix_len: int = 1,
-) -> tuple[torch.Tensor, dict[str, int]]:
+    pair_dedupe: str = "none",
+    pair_degree_norm: str = "none",
+    pair_sinkhorn_iters: int = 5,
+    prefix_weights: dict[Any, float] | None = None,
+) -> tuple[torch.Tensor, dict[str, Any]]:
     """Single-tensor `[B, T, V]` interface compatible with `icml2027/matched_distillation.py`."""
     if logits.ndim != 3 or labels.shape != logits.shape[:2]:
         raise ValueError("Expected unshifted logits [B, T, V] and labels [B, T]")
@@ -303,6 +657,10 @@ def matched_loss(
         include_first_token=include_first_token,
         random_control=random_control,
         prefix_len=prefix_len,
+        pair_dedupe=pair_dedupe,
+        pair_degree_norm=pair_degree_norm,
+        pair_sinkhorn_iters=pair_sinkhorn_iters,
+        prefix_weights=prefix_weights,
     )
     if plan.informative_pairs == 0:
         loss = compute_matched_loss_from_scores(None, plan, logits[0, 0, 0].float())
@@ -568,6 +926,10 @@ def forward_chunked_matched_and_stop_loss(
     m3_min_future: int = 4,
     m3_future_skip: int = 1,
     prefix_len: int = 1,
+    pair_dedupe: str = "none",
+    pair_degree_norm: str = "none",
+    pair_sinkhorn_iters: int = 5,
+    prefix_weights: dict[Any, float] | None = None,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
@@ -612,6 +974,10 @@ def forward_chunked_matched_and_stop_loss(
         include_first_token=include_first_token,
         random_control=random_control,
         prefix_len=prefix_len,
+        pair_dedupe=pair_dedupe,
+        pair_degree_norm=pair_degree_norm,
+        pair_sinkhorn_iters=pair_sinkhorn_iters,
+        prefix_weights=prefix_weights,
     )
     chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
     num_chunks = len(chunk_specs)
@@ -1093,6 +1459,10 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     prompt_swap_require_boundary: bool = True,
     only_prompt_swap: bool = False,
     prefix_len: int = 1,
+    pair_dedupe: str = "none",
+    pair_degree_norm: str = "none",
+    pair_sinkhorn_iters: int = 5,
+    prefix_weights: dict[Any, float] | None = None,
     rng: Any = None,
     swap_rng: Any = None,
     device: str | torch.device = "cpu",
@@ -1169,6 +1539,10 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             m3_min_future=m3_min_future,
             m3_future_skip=m3_future_skip,
             prefix_len=prefix_len,
+            pair_dedupe=pair_dedupe,
+            pair_degree_norm=pair_degree_norm,
+            pair_sinkhorn_iters=pair_sinkhorn_iters,
+            prefix_weights=prefix_weights,
             rng=rng,
             device=device,
         )
@@ -1991,15 +2365,94 @@ def _self_test() -> None:
         assert m3_st_empty["loss_m3"] == 0.0
         torch.testing.assert_close(m3_tot_empty, m3_tot0, rtol=1e-6, atol=1e-6)
 
+    # 11. M3 Balanced Pair-Graph Supervision (Deduplication + Structural Degree/Sinkhorn + Self-Adaptive Prefix Balancing):
+    #     11a. Exact watermark zero-gradient invariance (max |gb| == 0.0) across all modes
+    toy_pg_ds = [
+        SimpleNamespace(cond_input_ids=[8, 2, 3, 2, 4, 2, 5, 2, 6, 9], response_len=8),
+        SimpleNamespace(cond_input_ids=[8, 2, 7, 3, 4, 5, 6, 7, 9], response_len=7),
+        SimpleNamespace(cond_input_ids=[8, 3, 2, 7, 5, 4, 6, 9], response_len=6),
+        SimpleNamespace(cond_input_ids=[8, 5, 2, 4, 3, 6, 7, 9], response_len=6),
+    ]
+    for pb_mode in ("none", "ht_sqrt", "ht_clipped", "auto_kl_df"):
+        pw_map, pb_meta = compute_corpus_prefix_balance_weights(
+            toy_pg_ds,
+            eos_id=9,
+            include_first_token=True,
+            prefix_len=1,
+            mode=pb_mode,
+            batch_size=2,
+            match_pool_size=4,
+            seed=42,
+        )
+        assert pb_meta["prefix_balance_mode"] == pb_mode
+        for d_norm in ("inv_sqrt", "inv_max", "sinkhorn"):
+            bias_pg = torch.randn(10, 10, dtype=torch.float64, requires_grad=True)
+            logits_pg = torch.randn(4, 9, 10, dtype=torch.float64, requires_grad=True)
+            shifted_pg = logits_pg.clone()
+            for r in range(4):
+                for t in range(8):
+                    if mask_n[r, t].item() == 1 and lbl_n[r, t + 1].item() not in (-100, 9):
+                        shifted_pg[r, t] = shifted_pg[r, t] + bias_pg[inp_n[r, t].item()]
+            lp_plain, st_pg = matched_loss(
+                logits_pg, lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+                rng=random.Random(77), num_partners=4, include_first_token=True, prefix_len=1,
+                pair_dedupe="canonical", pair_degree_norm=d_norm, pair_sinkhorn_iters=5,
+                prefix_weights=pw_map,
+            )
+            lp_shift, _ = matched_loss(
+                shifted_pg, lbl_n, 9, input_ids=inp_n, attention_mask=mask_n,
+                rng=random.Random(77), num_partners=4, include_first_token=True, prefix_len=1,
+                pair_dedupe="canonical", pair_degree_norm=d_norm, pair_sinkhorn_iters=5,
+                prefix_weights=pw_map,
+            )
+            assert st_pg["informative"] > 0 and st_pg["different_prefix"] == 0
+            _, gb_pg = torch.autograd.grad(lp_shift, (logits_pg, bias_pg))
+            torch.testing.assert_close(lp_plain, lp_shift, rtol=1e-6, atol=1e-6)
+            torch.testing.assert_close(gb_pg, torch.zeros_like(gb_pg), rtol=1e-6, atol=1e-6)
+
+    #     11b. Hub-weight suppression & canonical deduplication on 1-vs-6 star graph
+    star_edges = [((0, 0), (1, j), 42) for j in range(6)]
+    w_inv_max, mdeg_star, _ = _compute_structural_edge_weights(star_edges, degree_norm="inv_max")
+    w_sink, _, _ = _compute_structural_edge_weights(star_edges, degree_norm="sinkhorn", sinkhorn_iters=5)
+    assert mdeg_star == 6
+    assert abs(sum(w_inv_max) - 1.0) < 1e-6, f"inv_max hub sum should be 1.0, got {sum(w_inv_max)}"
+    assert sum(w_sink) < 3.0, f"sinkhorn should crush hub sum below raw 6.0, got {sum(w_sink)}"
+
+    #     11c. Exact micro-batch equivalence (mB=4 vs mB=2 vs mB=1) under canonical + sinkhorn + auto_kl_df
+    pw_auto, _ = compute_corpus_prefix_balance_weights(
+        toy_pg_ds, eos_id=9, include_first_token=True, prefix_len=1, mode="auto_kl_df",
+        batch_size=2, match_pool_size=4, seed=42,
+    )
+    def run_pg_mb(mb_sz: int):
+        embed.zero_grad(set_to_none=True)
+        head.zero_grad(set_to_none=True)
+        def fwd_simple(ids_c, mask_c):
+            return head(embed(ids_c) * mask_c.unsqueeze(-1).to(torch.float64))
+        tot, lc, ls, _ = forward_chunked_matched_and_stop_loss(
+            fwd_simple, inp_n, mask_n, lbl_n, 9, micro_batch_size=mb_sz, stop_weight=1.0,
+            num_partners=4, include_first_token=True, prefix_len=1,
+            pair_dedupe="canonical", pair_degree_norm="sinkhorn", pair_sinkhorn_iters=5,
+            prefix_weights=pw_auto, rng=random.Random(123),
+        )
+        tot.backward()
+        return tot.detach(), lc.detach(), [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+    pg_t4, pg_c4, pg_g4 = run_pg_mb(4)
+    pg_t2, pg_c2, pg_g2 = run_pg_mb(2)
+    pg_t1, pg_c1, pg_g1 = run_pg_mb(1)
+    torch.testing.assert_close(pg_t4, pg_t2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(pg_t4, pg_t1, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(pg_c4, pg_c1, rtol=1e-6, atol=1e-6)
+    for ga, gb_v, gc_v in zip(pg_g4, pg_g2, pg_g1):
+        torch.testing.assert_close(ga, gb_v, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(ga, gc_v, rtol=1e-6, atol=1e-6)
+
     print(
-        "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0 for n=1,2,3), "
+        "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0 for n=1,2,3 & Balanced Pair-Graph M3), "
         "n=1 mismatch leak on n=2 confirmed, prompt-boundary first-token matching, stopping hazard loss, "
         "chain-rule non-EOS CE identity, Pair-Weighted Masked SFT, M1+Unmatched CE, "
-        "M3 Unmatched Context Prediction (exact formula, frozen E0-mu, mB=4/2/1 grad equivalence, RNG isolation), "
-        "Prompt-Swap (L=1 exact gb==0, boundary skip, 2x-forward exact grad equivalence mB=4/2/1, "
-        "and standalone only_prompt_swap), "
-        "bit-exact micro-batch sparse gather equivalence (mB=4 vs mB=2 vs mB=1), "
-        "and PrefixBatchSampler (n=1 & n=2) permutation & rare-prefix grouping."
+        "M3 Balanced Pair-Graph (canonical dedupe, inv_sqrt/inv_max/sinkhorn, ht_sqrt/ht_clipped/auto_kl_df, mB=4/2/1 exact), "
+        "Prompt-Swap (L=1 exact gb==0, boundary skip, 2x-forward exact grad equivalence mB=4/2/1), "
+        "bit-exact micro-batch sparse gather equivalence, and PrefixBatchSampler (n=1 & n=2)."
     )
 
 
