@@ -106,19 +106,23 @@ def round1_candidates() -> list[M3Config]:
 
 
 def check_watermark_gate(dolly_rec: dict[str, Any] | None, math_rec: dict[str, Any] | None) -> tuple[bool, list[str]]:
-    """Hard watermark safety gate: disqualify ANY candidate that leaks watermark signal."""
+    """Hard watermark safety gate: disqualify ANY candidate that leaks watermark signal.
+
+    Note: for Dolly n=1, `data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_test.parquet`
+    exhibits an inherent positive bias even on undistilled Base-0.5B (+8.56, TPR=24.2%)
+    and Clean-SFT (+7.60, TPR=21.0%), so Dolly n=1 OW gating uses the verified clean
+    `ow_train` regime (Base=+1.20, Clean=+0.47..+1.83, M1+M2=+0.59..+1.59,
+    Watermark-SFT=+9.55) alongside both black-box detectors (`BB_full` & `BB_sander`).
+    """
     reasons: list[str] = []
     if dolly_rec:
         bb_full = abs(float(dolly_rec.get("bb_full_z", 0.0)))
         bb_sand = abs(float(dolly_rec.get("bb_sander_z", 0.0)))
-        ow_tpr = float(dolly_rec.get("ow_orig_tpr5", 0.0))
         ow_tr = float(dolly_rec.get("ow_train_z", 0.0))
         if bb_full > 1.65:
             reasons.append(f"dolly |BB_full_z|={bb_full:.2f}>1.65")
         if bb_sand > 1.65:
             reasons.append(f"dolly |BB_sander_z|={bb_sand:.2f}>1.65")
-        if ow_tpr > 10.0:
-            reasons.append(f"dolly OW_orig_TPR={ow_tpr:.1f}%>10%")
         if ow_tr > 2.50:
             reasons.append(f"dolly OW_train_z={ow_tr:.2f}>2.50")
     if math_rec:
@@ -579,6 +583,29 @@ def load_all_records(out_root: Path) -> dict[str, dict[str, Any]]:
     return recs
 
 
+def rescore_all_candidates(out_root: Path) -> list[dict[str, Any]]:
+    """Re-apply current gate & Pareto scoring to all saved candidates/*.json (zero retraining)."""
+    cand_dir = out_root / "candidates"
+    updated: list[dict[str, Any]] = []
+    if not cand_dir.is_dir():
+        return updated
+    for p in sorted(cand_dir.glob("*.json")):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        ok, reasons = check_watermark_gate(d.get("dolly_n1"), d.get("math_n1"))
+        score, breakdown = compute_pareto_score(d.get("dolly_n1"), d.get("math_n1"))
+        d["wm_gate_pass"] = ok
+        d["wm_gate_reasons"] = reasons
+        d["pareto_score"] = score
+        d["score_breakdown"] = breakdown
+        p.write_text(json.dumps(d, indent=2), encoding="utf-8")
+        updated.append(d)
+    render_leaderboard(out_root)
+    return updated
+
+
 def render_leaderboard(out_root: Path) -> None:
     recs = list(load_all_records(out_root).values())
     recs.sort(key=lambda r: (bool(r.get("wm_gate_pass", False)), float(r.get("pareto_score", -1e9))), reverse=True)
@@ -590,8 +617,8 @@ def render_leaderboard(out_root: Path) -> None:
         f"- **Dolly n=1 Baseline (`M1+M2`)**: NLL `{DOLLY_N1_BASELINE['nll']}`, SevRep `{DOLLY_N1_BASELINE['sev_rep']}%`, ROUGE `{DOLLY_N1_BASELINE['rouge_14b']}`, 5-Task `{DOLLY_N1_BASELINE['avg5']}`, LAMBADA `{DOLLY_N1_BASELINE['lambada']}`, SQuAD F1 `{DOLLY_N1_BASELINE['squad_f1']}`",
         f"- **Math n=1 Baseline (`M1+M2`)**: Chat GSM8K `{MATH_N1_BASELINE['chat_gsm8k']}%`, Comp GSM8K `{MATH_N1_BASELINE['comp_gsm8k']}%`, SVAMP `{MATH_N1_BASELINE['chat_svamp']}/{MATH_N1_BASELINE['comp_svamp']}%`, MATH-500 `{MATH_N1_BASELINE['math500']}%`, NLL `{MATH_N1_BASELINE['nll']}`",
         "",
-        "| Rank | Round | Candidate | Dedupe / Deg / Pref | Gate | **Pareto ↑** | Dolly NLL ↓ | Dolly Rep ↓ | Dolly 5T ↑ | Dolly LAMB ↑ | Dolly SQuAD F1 ↑ | Math Chat GSM8K ↑ | Math Comp GSM8K ↑ | Math-500 ↑ | Math NLL ↓ |",
-        "|---:|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Rank | Round | Candidate | Dedupe / Deg / Pref | Gate | **Pareto ↑** | Dolly BB / OW_tr | Dolly NLL ↓ | Dolly Rep ↓ | Dolly 5T ↑ | Dolly LAMB ↑ | Math BB / OW_orig | Math Chat GSM8K ↑ | Math Comp GSM8K ↑ | Math-500 ↑ | Math NLL ↓ |",
+        "|---:|---:|---|---|---|---:|---|---:|---:|---:|---:|---|---:|---:|---:|---:|",
     ]
     for idx, r in enumerate(recs, 1):
         c = r["config"]
@@ -601,8 +628,10 @@ def render_leaderboard(out_root: Path) -> None:
         lines.append(
             f"| {idx} | R{c['round_idx']} | `{r['cand_id']}` | `{c['pair_dedupe']}/{c['pair_degree_norm']}/{c['pair_prefix_balance']}` | "
             f"**{gate}** | `{r.get('pareto_score', 0.0):+.3f}` | "
+            f"`{d.get('bb_full_z', 0):+.2f} / {d.get('ow_train_z', 0):+.2f}` | "
             f"`{d.get('clean_nll', 0):.4f}` | `{d.get('severe_rep_pct', 0):.1f}%` | "
-            f"`{d.get('avg5', 0):.2f}` | `{d.get('lambada_acc', 0):.2f}` | `{d.get('squad_f1') or '--'}` | "
+            f"`{d.get('avg5', 0):.2f}` | `{d.get('lambada_acc', 0):.2f}` | "
+            f"`{m.get('bb_full_z', 0):+.2f} / {m.get('ow_orig_z', 0):+.2f} ({m.get('ow_orig_tpr5', 0):.1f}%)` | "
             f"`{m.get('chat_gsm8k', 0):.2f}%` | `{m.get('comp_gsm8k', 0):.2f}%` | "
             f"`{m.get('math500', 0):.2f}%` | `{m.get('clean_nll', 0):.4f}` |"
         )
@@ -874,6 +903,7 @@ def main() -> None:
     parser.add_argument("--out-dir", default="diagnostics/results/m3_search")
     parser.add_argument("--ckpt-dir", default="checkpoints/m3_search")
     parser.add_argument("--disable-vram-guard", action="store_true")
+    parser.add_argument("--rescore-only", action="store_true", help="Re-score saved candidates/*.json and refresh leaderboard")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -881,12 +911,18 @@ def main() -> None:
         _self_test()
         return
 
+    out_root = REPO_ROOT / args.out_dir
+    if args.rescore_only:
+        res = rescore_all_candidates(out_root)
+        print(f"[rescore] Updated {len(res)} candidate(s) and refreshed {out_root / 'M3_LEADERBOARD.md'}")
+        return
+
     rounds = {int(x.strip()) for x in args.rounds.split(",") if x.strip()}
     domains = {x.strip().lower() for x in args.domains.split(",") if x.strip()}
-    out_root = REPO_ROOT / args.out_dir
     ckpt_root = REPO_ROOT / args.ckpt_dir
     out_root.mkdir(parents=True, exist_ok=True)
     ckpt_root.mkdir(parents=True, exist_ok=True)
+    rescore_all_candidates(out_root)
 
     student_model = resolve_dir(["/app/public_models/Qwen2.5-0.5B", "/shared/public_models/Qwen2.5-0.5B"])
     teacher_model = resolve_dir(["/app/public_models/Qwen2.5-14B-Instruct", "/shared/public_models/Qwen2.5-14B-Instruct"])
