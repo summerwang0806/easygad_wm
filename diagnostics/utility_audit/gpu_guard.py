@@ -27,6 +27,10 @@ OOM_PATTERNS = (
     "all feasible gpu plans failed from memory pressure",
     "memory pressure",
     "kv cache",
+    "error in memory profiling",
+    "memory footprint increased",
+    "memory was not properly cleaned up",
+    "engine core initialization failed",
 )
 
 
