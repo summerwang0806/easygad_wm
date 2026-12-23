@@ -102,49 +102,43 @@ def _track_b_kwargs() -> dict[str, Any]:
 
 
 def round1_candidates() -> list[M3UConfig]:
-    """10 diverse literature-grounded candidates spanning all 5 families & Track A vs Track B."""
+    """7 pruned, zero-waste candidates spanning Prefix-InfoNCE, Mean-Teacher EMA-KL, and Track A vs Track B.
+
+    Explicitly excludes known-failure traps from prior diagnostics:
+      - NO entropy-gated raw CE (at KGW delta=3, e^3=20.1 still induces ~2.7x green selection bias even at p=0.92).
+      - NO standalone Base-KL on all U (pulls student backward toward weak 26.5% GSM8K / 2.70 MT-Bench Base 0.5B).
+      - NO redundant K=4 copies (K=8 has strictly lower variance at identical forward cost).
+    """
     return [
         # --- Track A: Directly on M1+M2 ---
         M3UConfig(
-            cand_id="r1_A_pnce_base_k4", round_idx=1, parent_id="M1+M2",
-            track="A", unm_mode="pnce_base", unm_weight=1.0, unm_pnce_k=4,
-        ),
-        M3UConfig(
-            cand_id="r1_A_pnce_ema_k4", round_idx=1, parent_id="M1+M2",
-            track="A", unm_mode="pnce_ema", unm_weight=1.0, unm_pnce_k=4,
+            cand_id="r1_A_pnce_base_k8", round_idx=1, parent_id="M1+M2",
+            track="A", unm_mode="pnce_base", unm_weight=1.0, unm_pnce_k=8,
         ),
         M3UConfig(
             cand_id="r1_A_pnce_ema_k8", round_idx=1, parent_id="M1+M2",
             track="A", unm_mode="pnce_ema", unm_weight=1.0, unm_pnce_k=8,
         ),
         M3UConfig(
-            cand_id="r1_A_pnce_ema_plus_base_kl", round_idx=1, parent_id="M1+M2",
-            track="A", unm_mode="pnce_ema_plus_base_kl", unm_weight=1.0, unm_pnce_k=4, unm_kl_weight=0.25,
+            cand_id="r1_A_pnce_ema_all_k8", round_idx=1, parent_id="M1+M2",
+            track="A", unm_mode="pnce_ema", unm_weight=0.5, unm_pnce_k=8, unm_pnce_scope="all_eligible",
         ),
         M3UConfig(
-            cand_id="r1_A_base_kl", round_idx=1, parent_id="M1+M2",
-            track="A", unm_mode="base_kl", unm_weight=0.25,
+            cand_id="r1_A_pnce_ema_plus_ema_kl", round_idx=1, parent_id="M1+M2",
+            track="A", unm_mode="pnce_ema_plus_ema_kl", unm_weight=1.0, unm_pnce_k=8, unm_kl_weight=0.15, unm_ema_temp=0.95,
         ),
         M3UConfig(
-            cand_id="r1_A_ema_kl", round_idx=1, parent_id="M1+M2",
-            track="A", unm_mode="ema_kl", unm_weight=0.25, unm_ema_temp=0.9,
-        ),
-        M3UConfig(
-            cand_id="r1_A_ent_ce", round_idx=1, parent_id="M1+M2",
-            track="A", unm_mode="ent_ce", unm_weight=0.5, unm_ent_conf=0.92,
+            cand_id="r1_A_ema_kl_only", round_idx=1, parent_id="M1+M2",
+            track="A", unm_mode="ema_kl", unm_weight=0.15, unm_ema_temp=0.95,
         ),
         # --- Track B: On M1+M2 + Pair-Graph M3 (canonical + sinkhorn + ht_clipped) ---
-        M3UConfig(
-            cand_id="r1_B_pnce_ema_k4", round_idx=1, parent_id="M1+M2+PG",
-            unm_mode="pnce_ema", unm_weight=1.0, unm_pnce_k=4, **_track_b_kwargs(),
-        ),
         M3UConfig(
             cand_id="r1_B_pnce_ema_k8", round_idx=1, parent_id="M1+M2+PG",
             unm_mode="pnce_ema", unm_weight=1.0, unm_pnce_k=8, **_track_b_kwargs(),
         ),
         M3UConfig(
-            cand_id="r1_B_pnce_ema_plus_base_kl", round_idx=1, parent_id="M1+M2+PG",
-            unm_mode="pnce_ema_plus_base_kl", unm_weight=1.0, unm_pnce_k=4, unm_kl_weight=0.25, **_track_b_kwargs(),
+            cand_id="r1_B_pnce_ema_all_k8", round_idx=1, parent_id="M1+M2+PG",
+            unm_mode="pnce_ema", unm_weight=0.5, unm_pnce_k=8, unm_pnce_scope="all_eligible", **_track_b_kwargs(),
         ),
     ]
 
@@ -904,7 +898,7 @@ def run_champion_round4(
 
 def _self_test() -> None:
     c1 = round1_candidates()
-    assert len(c1) == 10
+    assert len(c1) == 7
     seen = {c.signature() for c in c1}
     fake_r1 = [
         {"cand_id": c.cand_id, "config": asdict(c), "wm_gate_pass": True, "pareto_score": float(i) * 0.15}
@@ -922,7 +916,7 @@ def _self_test() -> None:
     assert ok_p
     ok_f, _ = check_watermark_gate({"bb_full_z": 0.2, "bb_sander_z": 0.1, "ow_train_z": 3.8}, None)
     assert not ok_f
-    print("[auto_search_m3u.py self-test PASSED] 10-candidate Track A/B Round-1 pool, Rounds 2-3 evolution, hard WM gate verified.")
+    print("[auto_search_m3u.py self-test PASSED] 7-candidate pruned Track A/B Round-1 pool, Rounds 2-3 evolution, hard WM gate verified.")
 
 
 def main() -> None:
