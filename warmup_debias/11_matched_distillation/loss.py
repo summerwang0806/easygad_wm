@@ -930,6 +930,16 @@ def forward_chunked_matched_and_stop_loss(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    unm_mode: str = "none",
+    unm_weight: float = 1.0,
+    unm_pnce_k: int = 4,
+    unm_pnce_scope: str = "unmatched_only",
+    unm_kl_weight: float = 0.25,
+    unm_ent_conf: float = 0.90,
+    unm_ema_temp: float = 1.0,
+    unm_prefix_bank: Any = None,
+    unm_ref_forward_fn: Any = None,
+    unm_rng: Any = None,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
@@ -1032,14 +1042,74 @@ def forward_chunked_matched_and_stop_loss(
         m3_chunk_targets = [None for _ in range(num_chunks)]
         m3_eligible_total = 0
 
+    # Pre-partition Unmatched-Position Supervision buckets (Prefix-InfoNCE / Base-KL / EMA-KL / Ent-CE)
+    pnce_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    pnce_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    pnce_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+    pnce_chunk_prefs: list[list[Any]] = [[] for _ in range(num_chunks)]
+    pnce_unmatched_count = 0
+
+    ref_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    ref_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    ref_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+
+    unm_mod = None
+    if unm_mode != "none" and plan.positions > 0:
+        import importlib.util as _ilu
+        from pathlib import Path as _Path
+
+        _unm_path = _Path(__file__).resolve().parent / "unm_supervision.py"
+        _spec = _ilu.spec_from_file_location("matched_distill_unm_supervision", _unm_path)
+        assert _spec is not None and _spec.loader is not None
+        if _spec.name in __import__("sys").modules:
+            unm_mod = __import__("sys").modules[_spec.name]
+        else:
+            unm_mod = _ilu.module_from_spec(_spec)
+            __import__("sys").modules[_spec.name] = unm_mod
+            _spec.loader.exec_module(unm_mod)
+
+        covered_set_u = plan.covered_position_set()
+        ids_cpu_u = input_ids.detach().cpu().tolist()
+        uses_pnce = unm_mod.unm_uses_pnce(unm_mode)
+        uses_hybrid_kl = unm_mode.endswith("_plus_base_kl") or unm_mode.endswith("_plus_ema_kl")
+        uses_standalone_ref = unm_mode in ("base_kl", "ema_kl", "ent_ce")
+
+        for r, col, tok in zip(plan.eligible_rows, plan.eligible_cols, plan.eligible_targets):
+            in_cov = (r, col) in covered_set_u
+            c = r // micro_batch_size
+            if uses_pnce and unm_prefix_bank is not None:
+                pref = unm_mod._extract_prefix_key(ids_cpu_u[r], col, prefix_len)
+                if (not in_cov or unm_pnce_scope == "all_eligible") and pref is not None and unm_prefix_bank.has_corpus_partner(pref):
+                    pnce_chunk_rows[c].append(r - chunk_specs[c].r_start)
+                    pnce_chunk_cols[c].append(col)
+                    pnce_chunk_toks[c].append(tok)
+                    pnce_chunk_prefs[c].append(pref)
+                    if not in_cov:
+                        pnce_unmatched_count += 1
+                elif (not in_cov) and uses_hybrid_kl:
+                    ref_chunk_rows[c].append(r - chunk_specs[c].r_start)
+                    ref_chunk_cols[c].append(col)
+                    ref_chunk_toks[c].append(tok)
+            elif (not in_cov) and uses_standalone_ref:
+                ref_chunk_rows[c].append(r - chunk_specs[c].r_start)
+                ref_chunk_cols[c].append(col)
+                ref_chunk_toks[c].append(tok)
+
     gathered_chunks: list[torch.Tensor] = []
     pw_ce_sum_total: torch.Tensor | None = None
     unm_ce_sum_total: torch.Tensor | None = None
     m3_sum_total: torch.Tensor | None = None
     m3_count_total = 0
+    unm_pnce_sum_total: torch.Tensor | None = None
+    unm_pnce_count_total = 0
+    unm_kl_sum_total: torch.Tensor | None = None
+    unm_kl_count_total = 0
+    unm_ent_sum_total: torch.Tensor | None = None
+    unm_ent_count_total = 0
     stop_sum_total: torch.Tensor | None = None
     stop_count_total = 0
     zero_anchor: torch.Tensor | None = None
+    unm_rng_use = unm_rng if unm_rng is not None else (rng if rng is not None else random.Random(42))
 
     for c_idx, spec in enumerate(chunk_specs):
         rs, re = spec.r_start, spec.r_end
@@ -1056,6 +1126,10 @@ def forward_chunked_matched_and_stop_loss(
             max_len = max(max_len, max(unm_chunk_cols[c_idx]) + 2)
         if m3_chunk_cols[c_idx]:
             max_len = max(max_len, max(m3_chunk_cols[c_idx]) + 2)
+        if pnce_chunk_cols[c_idx]:
+            max_len = max(max_len, max(pnce_chunk_cols[c_idx]) + 2)
+        if ref_chunk_cols[c_idx]:
+            max_len = max(max_len, max(ref_chunk_cols[c_idx]) + 2)
         max_len = min(max_len, input_ids.size(1))
 
         mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
@@ -1108,6 +1182,46 @@ def forward_chunked_matched_and_stop_loss(
             m3_sum_total = mb_m3_sum if m3_sum_total is None else (m3_sum_total + mb_m3_sum)
             m3_count_total += int(tgt_r.size(0))
 
+        if unm_mod is not None and pnce_chunk_rows[c_idx]:
+            use_off = unm_mode != "pnce_zero"
+            upd_ema = unm_mode in ("pnce_ema", "pnce_ema_plus_base_kl", "pnce_ema_plus_ema_kl")
+            mb_pnce_sum, mb_pnce_n = unm_mod.compute_pnce_microbatch_loss_sum(
+                mb_logits,
+                pnce_chunk_rows[c_idx],
+                pnce_chunk_cols[c_idx],
+                pnce_chunk_toks[c_idx],
+                pnce_chunk_prefs[c_idx],
+                unm_prefix_bank,
+                num_negatives=unm_pnce_k,
+                use_marginal_offset=use_off,
+                update_ema=upd_ema,
+                rng=unm_rng_use,
+            )
+            unm_pnce_sum_total = mb_pnce_sum if unm_pnce_sum_total is None else (unm_pnce_sum_total + mb_pnce_sum)
+            unm_pnce_count_total += mb_pnce_n
+
+        if unm_mod is not None and ref_chunk_rows[c_idx]:
+            if unm_ref_forward_fn is None:
+                raise ValueError(f"unm_ref_forward_fn is required for unm_mode={unm_mode!r}")
+            ref_logits_full = unm_ref_forward_fn(mb_ids, mb_mask)
+            lr_t = torch.tensor(ref_chunk_rows[c_idx], device=mb_logits.device, dtype=torch.long)
+            c_t = torch.tensor(ref_chunk_cols[c_idx], device=mb_logits.device, dtype=torch.long)
+            stu_sub = mb_logits[lr_t, c_t, :]
+            ref_sub = ref_logits_full[lr_t, c_t, :]
+            if unm_mode == "ent_ce":
+                v_t = torch.tensor(ref_chunk_toks[c_idx], device=mb_logits.device, dtype=torch.long)
+                mb_ent_sum, mb_ent_n = unm_mod.compute_entropy_gated_ce_sum(
+                    stu_sub, ref_sub, v_t, eos_id, conf_threshold=unm_ent_conf
+                )
+                unm_ent_sum_total = mb_ent_sum if unm_ent_sum_total is None else (unm_ent_sum_total + mb_ent_sum)
+                unm_ent_count_total += mb_ent_n
+            else:
+                r_temp = float(unm_ema_temp) if ("ema_kl" in unm_mode) else 1.0
+                mb_kl_sum = unm_mod.compute_non_eos_kl_sum(stu_sub, ref_sub, eos_id, ref_temp=r_temp)
+                unm_kl_sum_total = mb_kl_sum if unm_kl_sum_total is None else (unm_kl_sum_total + mb_kl_sum)
+                unm_kl_count_total += len(ref_chunk_rows[c_idx])
+            del ref_logits_full, stu_sub, ref_sub
+
         if stop_weight != 0.0:
             mb_stop_sum, mb_stop_n = binary_stopping_loss_sum(mb_logits, mb_lbl, eos_id)
             stop_sum_total = mb_stop_sum if stop_sum_total is None else (stop_sum_total + mb_stop_sum)
@@ -1147,11 +1261,22 @@ def forward_chunked_matched_and_stop_loss(
     else:
         loss_stop = zero_anchor * 0.0
 
+    denom_pos = float(max(1, plan.positions))
+    loss_unm_pnce = (unm_pnce_sum_total / denom_pos) if (unm_pnce_sum_total is not None) else (zero_anchor * 0.0)
+    loss_unm_kl = (unm_kl_sum_total / denom_pos) if (unm_kl_sum_total is not None) else (zero_anchor * 0.0)
+    loss_unm_ent = (unm_ent_sum_total / denom_pos) if (unm_ent_sum_total is not None) else (zero_anchor * 0.0)
+
+    is_hybrid_kl = unm_mode.endswith("_plus_base_kl") or unm_mode.endswith("_plus_ema_kl")
+    kl_eff_w = float(unm_kl_weight) if is_hybrid_kl else float(unm_weight)
+
     total_loss = (
         loss_matched
         + float(unmatched_ce_weight) * loss_unmatched_ce
         + float(stop_weight) * loss_stop
         + float(m3_weight) * loss_m3
+        + float(unm_weight) * loss_unm_pnce
+        + kl_eff_w * loss_unm_kl
+        + float(unm_weight) * loss_unm_ent
     )
     stats: dict[str, Any] = plan.stats_dict()
     stats["stop_positions"] = stop_count_total
@@ -1159,6 +1284,18 @@ def forward_chunked_matched_and_stop_loss(
     stats["loss_unmatched_ce"] = float(loss_unmatched_ce.detach().item())
     stats["m3_positions"] = m3_count_total
     stats["loss_m3"] = float(loss_m3.detach().item())
+    stats["unm_mode"] = unm_mode
+    stats["unm_pnce_positions"] = unm_pnce_count_total
+    stats["unm_pnce_unmatched_positions"] = pnce_unmatched_count
+    stats["unm_kl_positions"] = unm_kl_count_total
+    stats["unm_ent_positions"] = unm_ent_count_total
+    stats["loss_unm_pnce"] = float(loss_unm_pnce.detach().item())
+    stats["loss_unm_kl"] = float(loss_unm_kl.detach().item())
+    stats["loss_unm_ent"] = float(loss_unm_ent.detach().item())
+    stats["effective_total_covered"] = min(
+        plan.positions,
+        int(stats.get("covered_positions", 0)) + pnce_unmatched_count + unm_kl_count_total + unm_ent_count_total,
+    )
     if unmatched_ce_weight > 0.0:
         assert unmatched_count_check == stats["unmatched_positions"]
     if m3_weight > 0.0:
@@ -1463,6 +1600,16 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    unm_mode: str = "none",
+    unm_weight: float = 1.0,
+    unm_pnce_k: int = 4,
+    unm_pnce_scope: str = "unmatched_only",
+    unm_kl_weight: float = 0.25,
+    unm_ent_conf: float = 0.90,
+    unm_ema_temp: float = 1.0,
+    unm_prefix_bank: Any = None,
+    unm_ref_forward_fn: Any = None,
+    unm_rng: Any = None,
     rng: Any = None,
     swap_rng: Any = None,
     device: str | torch.device = "cpu",
@@ -1543,6 +1690,16 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             pair_degree_norm=pair_degree_norm,
             pair_sinkhorn_iters=pair_sinkhorn_iters,
             prefix_weights=prefix_weights,
+            unm_mode=unm_mode,
+            unm_weight=unm_weight,
+            unm_pnce_k=unm_pnce_k,
+            unm_pnce_scope=unm_pnce_scope,
+            unm_kl_weight=unm_kl_weight,
+            unm_ent_conf=unm_ent_conf,
+            unm_ema_temp=unm_ema_temp,
+            unm_prefix_bank=unm_prefix_bank,
+            unm_ref_forward_fn=unm_ref_forward_fn,
+            unm_rng=unm_rng,
             rng=rng,
             device=device,
         )
@@ -2443,6 +2600,54 @@ def _self_test() -> None:
     torch.testing.assert_close(pg_t4, pg_t1, rtol=1e-6, atol=1e-6)
     torch.testing.assert_close(pg_c4, pg_c1, rtol=1e-6, atol=1e-6)
     for ga, gb_v, gc_v in zip(pg_g4, pg_g2, pg_g1):
+        torch.testing.assert_close(ga, gb_v, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(ga, gc_v, rtol=1e-6, atol=1e-6)
+
+    # 12. Unmatched-Position Supervision (Prefix-InfoNCE + Base-KL hybrid) bit-exact mB=4/2/1 equivalence
+    import importlib.util as _ilu_t12
+    import sys as _sys_t12
+    from pathlib import Path as _Path_t12
+    _u_spec = _ilu_t12.spec_from_file_location("matched_distill_unm_supervision", _Path_t12(__file__).resolve().parent / "unm_supervision.py")
+    assert _u_spec is not None and _u_spec.loader is not None
+    _u_mod = _ilu_t12.module_from_spec(_u_spec)
+    _sys_t12.modules[_u_spec.name] = _u_mod
+    _u_spec.loader.exec_module(_u_mod)
+    toy_bank = _u_mod.build_corpus_prefix_bank(toy_pg_ds, eos_id=9, prefix_len=1, include_first_token=True)
+    # Populate deterministic toy clean marginals
+    for u_key, utoks in toy_bank.prefix_unique_toks.items():
+        toy_bank.marginal_probs[u_key] = {tok: 1.0 / len(utoks) for tok in utoks}
+
+    ref_embed = embed.weight.detach().clone()
+    ref_head_w = head.weight.detach().clone()
+    ref_head_b = head.bias.detach().clone()
+    def ref_fwd_toy(ids_c, mask_c):
+        with torch.no_grad():
+            h = F.embedding(ids_c, ref_embed) * mask_c.unsqueeze(-1).to(torch.float64)
+            return F.linear(h, ref_head_w, ref_head_b)
+
+    def run_unm_mb(mb_sz: int):
+        embed.zero_grad(set_to_none=True)
+        head.zero_grad(set_to_none=True)
+        def fwd_simple(ids_c, mask_c):
+            return head(embed(ids_c) * mask_c.unsqueeze(-1).to(torch.float64))
+        tot, lc, ls, st = forward_chunked_matched_and_stop_loss(
+            fwd_simple, inp_n, mask_n, lbl_n, 9, micro_batch_size=mb_sz, stop_weight=1.0,
+            num_partners=2, include_first_token=True, prefix_len=1,
+            pair_dedupe="canonical", pair_degree_norm="sinkhorn",
+            unm_mode="pnce_base_plus_base_kl", unm_weight=1.0, unm_pnce_k=3, unm_kl_weight=0.25,
+            unm_prefix_bank=toy_bank, unm_ref_forward_fn=ref_fwd_toy,
+            unm_rng=random.Random(999), rng=random.Random(123),
+        )
+        tot.backward()
+        return tot.detach(), st, [p.grad.detach().clone() for p in (*embed.parameters(), *head.parameters())]
+    u_t4, u_st4, u_g4 = run_unm_mb(4)
+    u_t2, u_st2, u_g2 = run_unm_mb(2)
+    u_t1, u_st1, u_g1 = run_unm_mb(1)
+    assert u_st4["unm_pnce_positions"] > 0 or u_st4["unm_kl_positions"] > 0
+    assert u_st4["effective_total_covered"] >= u_st4["covered_positions"]
+    torch.testing.assert_close(u_t4, u_t2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(u_t4, u_t1, rtol=1e-6, atol=1e-6)
+    for ga, gb_v, gc_v in zip(u_g4, u_g2, u_g1):
         torch.testing.assert_close(ga, gb_v, rtol=1e-6, atol=1e-6)
         torch.testing.assert_close(ga, gc_v, rtol=1e-6, atol=1e-6)
 

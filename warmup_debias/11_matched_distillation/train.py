@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import nullcontext
+import copy
 import importlib.util
 from pathlib import Path
 import random
@@ -41,6 +42,16 @@ from warmup_debias.common.train_utils import (
 def _load_loss_module() -> Any:
     loss_path = Path(__file__).resolve().parent / "loss.py"
     spec = importlib.util.spec_from_file_location("matched_distill_loss", loss_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_unm_module() -> Any:
+    unm_path = Path(__file__).resolve().parent / "unm_supervision.py"
+    spec = importlib.util.spec_from_file_location("matched_distill_unm_supervision", unm_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
@@ -172,6 +183,71 @@ def main() -> None:
         help="Explicit DF exponent used only when --pair-prefix-balance=df_pow (default 0.0)",
     )
     parser.add_argument(
+        "--unm-mode",
+        choices=[
+            "none",
+            "pnce_base",
+            "pnce_ema",
+            "pnce_zero",
+            "base_kl",
+            "ema_kl",
+            "ent_ce",
+            "pnce_base_plus_base_kl",
+            "pnce_ema_plus_base_kl",
+            "pnce_ema_plus_ema_kl",
+        ],
+        default="none",
+        help="Watermark-safe unmatched-position supervision mode (default 'none')",
+    )
+    parser.add_argument(
+        "--unm-weight",
+        type=float,
+        default=1.0,
+        help="Weight on primary unmatched loss (natural token-mass scaled by |U|/N; default 1.0)",
+    )
+    parser.add_argument(
+        "--unm-pnce-k",
+        type=int,
+        default=4,
+        help="Number of corpus-wide same-prefix negatives K for Prefix-InfoNCE (default 4)",
+    )
+    parser.add_argument(
+        "--unm-pnce-scope",
+        choices=["unmatched_only", "all_eligible"],
+        default="unmatched_only",
+        help="Apply Prefix-InfoNCE only on unmatched positions U_corp or all corpus-matchable positions",
+    )
+    parser.add_argument(
+        "--unm-kl-weight",
+        type=float,
+        default=0.25,
+        help="Secondary weight on singleton Base-KL / EMA-KL in hybrid pnce_*_plus_*_kl modes (default 0.25)",
+    )
+    parser.add_argument(
+        "--unm-ent-conf",
+        type=float,
+        default=0.90,
+        help="Frozen Base confidence threshold for FixMatch/KGW entropy-gated safe CE (default 0.90)",
+    )
+    parser.add_argument(
+        "--unm-ema-decay",
+        type=float,
+        default=0.99,
+        help="EMA decay for Mean-Teacher model in ema_kl modes (default 0.99)",
+    )
+    parser.add_argument(
+        "--unm-ema-temp",
+        type=float,
+        default=1.0,
+        help="Sharpening temperature for EMA teacher distribution in ema_kl modes (default 1.0)",
+    )
+    parser.add_argument(
+        "--unm-bank-ema-decay",
+        type=float,
+        default=0.05,
+        help="Online update rate for MoCo-EMA prefix marginal table q_ema(y|u) (default 0.05)",
+    )
+    parser.add_argument(
         "--prompt-swap-weight",
         type=float,
         default=0.0,
@@ -235,6 +311,7 @@ def main() -> None:
     set_seed(args.seed)
     pair_rng = random.Random(int(args.seed) + 10_007)
     swap_rng = random.Random(int(args.seed) + 20_011)
+    unm_rng = random.Random(int(args.seed) + 40_009)
     dl_gen = torch.Generator()
     dl_gen.manual_seed(int(args.seed))
 
@@ -298,6 +375,50 @@ def main() -> None:
             f"prefix_balance={prefix_balance_meta}",
             flush=True,
         )
+
+    unm_mod = _load_unm_module() if args.unm_mode != "none" else None
+    unm_prefix_bank: Any = None
+    unm_bank_meta: dict[str, Any] = {}
+    unm_ref_model: Any = None
+    unm_ref_is_ema = False
+    if unm_mod is not None:
+        if unm_mod.unm_uses_pnce(args.unm_mode):
+            unm_prefix_bank = unm_mod.build_corpus_prefix_bank(
+                ds,
+                eos_id,
+                prefix_len=args.prefix_len,
+                include_first_token=include_first,
+                ema_decay=args.unm_bank_ema_decay,
+            )
+            if unm_mod.unm_needs_base_marginal_prepass(args.unm_mode):
+                unm_bank_meta = unm_mod.precompute_base_prefix_marginal(
+                    model,
+                    ds,
+                    make_collate_fn(int(tokenizer.pad_token_id)),
+                    unm_prefix_bank,
+                    device=device,
+                    batch_size=max(4, min(16, args.batch_size)),
+                )
+            else:
+                unm_bank_meta = unm_prefix_bank.summary_dict()
+        if unm_mod.unm_uses_base_model(args.unm_mode) or unm_mod.unm_uses_ema_model(args.unm_mode):
+            unm_ref_is_ema = unm_mod.unm_uses_ema_model(args.unm_mode)
+            ref_dtype = torch.bfloat16 if device == "cuda" else torch.float32
+            unm_ref_model = copy.deepcopy(model).to(device=device, dtype=ref_dtype).eval()
+            for p_ref in unm_ref_model.parameters():
+                p_ref.requires_grad_(False)
+        print(
+            f"[11_matched] Unmatched Supervision enabled: mode={args.unm_mode}, weight={args.unm_weight}, "
+            f"pnce_k={args.unm_pnce_k}, scope={args.unm_pnce_scope}, kl_w={args.unm_kl_weight}, "
+            f"ent_conf={args.unm_ent_conf}, ref_ema={unm_ref_is_ema}, bank={unm_bank_meta}",
+            flush=True,
+        )
+
+    def unm_ref_forward_fn(mb_ids: torch.Tensor, mb_mask: torch.Tensor) -> torch.Tensor:
+        assert unm_ref_model is not None
+        amp_ctx = torch.amp.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else nullcontext()
+        with torch.no_grad(), amp_ctx:
+            return unm_ref_model(input_ids=mb_ids, attention_mask=mb_mask).logits
     m3_head: torch.nn.Linear | None = None
     m3_e0_centered: torch.Tensor | None = None
     m3_head_base_lr = args.m3_head_lr if args.m3_head_lr > 0.0 else args.lr
@@ -385,6 +506,10 @@ def main() -> None:
     cum_informative = 0
     cum_dup_removed = 0
     max_node_deg_seen = 0
+    cum_unm_pnce_pos = 0
+    cum_unm_kl_pos = 0
+    cum_unm_ent_pos = 0
+    cum_eff_total_cov = 0
     cum_swap_pairs = 0
     cum_swap_skipped = 0
     cum_swap_total_ex = 0
@@ -445,6 +570,16 @@ def main() -> None:
                     pair_degree_norm=args.pair_degree_norm,
                     pair_sinkhorn_iters=args.pair_sinkhorn_iters,
                     prefix_weights=prefix_balance_weights,
+                    unm_mode=args.unm_mode,
+                    unm_weight=args.unm_weight,
+                    unm_pnce_k=args.unm_pnce_k,
+                    unm_pnce_scope=args.unm_pnce_scope,
+                    unm_kl_weight=args.unm_kl_weight,
+                    unm_ent_conf=args.unm_ent_conf,
+                    unm_ema_temp=args.unm_ema_temp,
+                    unm_prefix_bank=unm_prefix_bank,
+                    unm_ref_forward_fn=unm_ref_forward_fn if unm_ref_model is not None else None,
+                    unm_rng=unm_rng,
                     rng=pair_rng,
                     swap_rng=swap_rng,
                     device=device,
@@ -452,6 +587,10 @@ def main() -> None:
             )
             cum_dup_removed += int(stats.get("duplicate_pairs_removed", 0))
             max_node_deg_seen = max(max_node_deg_seen, int(stats.get("max_node_degree", 0)))
+            cum_unm_pnce_pos += int(stats.get("unm_pnce_positions", 0))
+            cum_unm_kl_pos += int(stats.get("unm_kl_positions", 0))
+            cum_unm_ent_pos += int(stats.get("unm_ent_positions", 0))
+            cum_eff_total_cov += int(stats.get("effective_total_covered", stats.get("covered_positions", 0)))
 
             lr_now = build_cosine_lr(
                 global_step,
@@ -478,6 +617,8 @@ def main() -> None:
                 )
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
+            if unm_mod is not None and unm_ref_is_ema and unm_ref_model is not None:
+                unm_mod.update_ema_model(unm_ref_model, model, decay=args.unm_ema_decay)
             global_step += 1
 
             cum_positions += stats["positions"]
@@ -589,6 +730,17 @@ def main() -> None:
             "pair_prefix_balance": prefix_balance_meta,
             "overall_duplicate_pairs_removed": cum_dup_removed,
             "overall_max_node_degree": max_node_deg_seen,
+            "unm_mode": str(args.unm_mode),
+            "unm_weight": float(args.unm_weight),
+            "unm_pnce_k": int(args.unm_pnce_k),
+            "unm_pnce_scope": str(args.unm_pnce_scope),
+            "unm_kl_weight": float(args.unm_kl_weight),
+            "unm_ent_conf": float(args.unm_ent_conf),
+            "unm_bank_meta": unm_bank_meta,
+            "overall_unm_pnce_positions": cum_unm_pnce_pos,
+            "overall_unm_kl_positions": cum_unm_kl_pos,
+            "overall_unm_ent_positions": cum_unm_ent_pos,
+            "overall_effective_total_coverage_rate": round(cum_eff_total_cov / max(1, cum_positions), 6),
             "prompt_swap_weight": float(args.prompt_swap_weight),
             "prompt_swap_max_len": int(args.prompt_swap_max_len),
             "prompt_swap_beta": float(args.prompt_swap_beta),
