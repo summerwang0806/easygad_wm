@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 
 from . import scoring
 from .jobs import read
-from .plan import Cell, DOMAINS, HISTORY, rank, stages
+from .plan import Cell, DOMAINS, HISTORY, Method, rank, stages
 
 
 def atomic(path: Path, value):
@@ -24,6 +24,15 @@ def atomic(path: Path, value):
 
 def controls(reuse: bool):
     return {Cell(m, 1, 42).tag: scoring.manual(name) for m, name in HISTORY.items()} if reuse else {}
+
+
+def squad_record(out: Path, cell: Cell) -> Path:
+    """A seed-42 leader can differ from an earlier multi-seed winner."""
+    job = cell.job("dolly")
+    old = out / "squad" / f"n{cell.n}.json"
+    if old.is_file() and f"_{job}." in read(old).get("file", ""):
+        return old
+    return out / "squad" / f"{job}.json"
 
 
 def load_cells(out, options, prior):
@@ -126,7 +135,8 @@ def refresh(out, options, prior):
     """Return the next batch of schedulable jobs. Caller holds the state lock."""
     rows, jobs = load_cells(out, options, prior)
     timestamp = datetime.now(timezone.utc).isoformat()
-    lines = ["# M3 search · exploratory", "", f"Updated UTC {timestamp}", "",
+    seeds = (42, *options.seeds) if options.until == 4 else (42,)
+    lines = ["# M3 search · exploratory", "", f"Updated UTC {timestamp} · Training seeds {', '.join(map(str, seeds))}", "",
              "Rank by the lower domain score, break ties by the two-domain mean. "
              "Every cell must pass. M1+M2 is zero for each n. SQuAD and judges are excluded.",
              "Historical PG-only results are references. See history.json for raw metrics and per-column deltas."]
@@ -152,9 +162,15 @@ def refresh(out, options, prior):
         if todo:
             lines += ["", "Pending · " + ", ".join(c.job(d) for c, d in todo)]
             break
-        if rd == 4:
+        if rd == options.until and rd >= 3:
             result = final_result(ranked, rows)
-            result["squad"] = [read(p) for p in sorted((out / "squad").glob("*.json"))]
+            result.update(final_round=rd, training_seeds=list(seeds), squad=[])
+            if result["best_eligible"]:
+                best = Method(**result["config"])
+                for n in (1, 2, 3):
+                    path = squad_record(out, Cell(best, n, 42))
+                    if path.is_file():
+                        result["squad"].append(read(path))
             atomic(out / "champion.json", result)
             lines[4:4] = [f"**{result['status']}** · Best eligible method = {result['best_eligible']}", ""]
             for s in result["squad"]:

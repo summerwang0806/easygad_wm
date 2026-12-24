@@ -1,6 +1,6 @@
 # M3 双分支自动搜索
 
-固定 M1 的配对损失、M2 的组批方法、PG 和停止损失。只比较 M3 中未配对内容监督的更新规则、负样本数以及固定权重对照。Dolly、Math 分别训练，同一个候选在两域和各个 n 上使用相同的 M3 配置。
+默认只用 **seed 42**，完成三轮后直接出榜。固定 M1 的配对损失、M2 的组批方法、PG 和停止损失。只比较 M3 中未配对内容监督的更新规则、负样本数以及固定权重对照。Dolly、Math 分别训练，同一个候选在两域和各个 n 上使用相同的 M3 配置。
 
 ## 运行
 
@@ -30,10 +30,10 @@ cat diagnostics/results/m3_auto/v1/champion.json
 - `--dry-run` 只列候选、历史对照和预算，无需 GPU、模型或训练数据。也可在本地运行 `python -B -m diagnostics.m3_auto.search --dry-run`。
 - `--check` 检查选定轮次需要的模型文件、依赖包、数据列、评测样本数和显卡容量。不会加载大模型或启动训练。正式运行时会自动执行这些检查。
 - 想先看首轮就加 `--until 1`。之后去掉参数重跑同一命令，会从已完成的位置继续。相同 run ID 可向后扩展轮次。
-- 默认 `--run-id v1 --finalists 2 --seeds 43,44`。训练种子 42 已包含在首轮。种子列表指额外种子。各 worker 保持相同设置。改变候选规模、重复方案、代码或输入数据时使用新的 run ID。
-- `--replicate-all` 使第四轮的额外种子也覆盖 n=2、3。用这个选项时，所有 worker 从第一轮起都要带上。默认只在 n=1 增加种子。
+- 默认 `--run-id v1 --finalists 2 --until 3`，所有 n 只跑 seed 42。未显式传入 `--seeds` 时，即使旧命令带有 `--until 4` 也只跑到 R3。所有 worker 保持相同设置。
+- 从旧四轮计划续跑时，请先结束旧版搜索进程。更新代码不会改变已经启动的 Python 进程。使用原 run ID 和原有其他设置启动新版即可。程序会校验训练、数据和评分配置，复用 seed 42 的已完成任务，旧的额外种子记录保留在磁盘但不参与排名。原来的冠军记录另存到 `rounds/previous_champion.json`。
 - `--fresh-controls` 禁用历史 PNCE 结果复用。PG-only 是历史参照，始终不参加晋级。
-- `--squad` 在第四轮锁定最佳过线方法后，补评其 seed 42 的 Dolly n=1、2、3 全量 SQuAD。可在搜索结束后追加此选项。依赖本地 SQuAD 数据和对应模型目录，包括复用的旧模型。它不改变排名。MT-Bench 和 Win vs. Clean 没有加入本轮搜索。
+- `--squad` 在锁定最佳过线方法后，补评其 seed 42 的 Dolly n=1、2、3 全量 SQuAD。可在搜索结束后追加此选项。依赖本地 SQuAD 数据和对应模型目录，包括复用的旧模型。它不改变排名。MT-Bench 和 Win vs. Clean 没有加入本轮搜索。
 
 ## 搜索过程
 
@@ -42,9 +42,8 @@ cat diagnostics/results/m3_auto/v1/champion.json
 | R1 | n=1，seed 42，9 个候选，其中 2 个复用历史结果 | 14 |
 | R2 | 从过线者中挑两个父配置分别试 U 的 K=16，有自动方法过线时保留至少一个自动父配置。对最佳固定权重与下一档较小值取中点，0.15 下一档为 0 | 6 |
 | R3 | 前两轮合并排名，取过线的前两名补测 n=2、3，并连同原 n=1 一起比较 | 8 |
-| R4 | 对 R3 所有 n 都过线的入围者，补测 n=1 的 seed 43、44，再合并排名 | 8 |
 
-默认最多 36 次单数据集训练，不含失败重试。全 n 重复时最多 52 次。每个 0.5B 检查点保存 BF16 权重，默认整轮建议预留约 45 GiB 磁盘空间并留意评测缓存。梯度方法有额外反传成本，无法从表中训练数直接推算总时长。
+默认最多 28 次单数据集训练，不含失败重试。每个 0.5B 检查点保存 BF16 权重，默认整轮建议预留约 35 GiB 磁盘空间并留意评测缓存。梯度方法有额外反传成本，无法从表中训练数直接推算总时长。
 
 R1 读取已提交的 `m3u_pnce_base_sweep` 中 `pb_B_w03` 和 `pb_B_w05` 的完整 n=1 结果。它们对应原手工命令，缺少训练摘要的项不补造梯度数据。若 B 0.3 晋级，Dolly n=2、3 还会核对 `checkpoints/m3u_final/pb_B_w03_dolly_n*/train_summary.json` 与 `m3u_final_pb_B_w03` 记录。未通过核对时训练新模型。
 
@@ -72,8 +71,8 @@ M 支使用 canonical 去重、5 轮 Sinkhorn 和 ht_clipped。U 支使用静态
 
 1. 沿用旧版检测门槛，每个种子、每个 n 单独判断。两个域的 Full 和 Sander 都要求 |z| ≤ 1.65，Dolly 的 OW train z ≤ 2.5，Math 的 OW train z ≤ 4.5 且 OW orig TPR@5% ≤ 10%。Dolly n=1 的 OW orig 窗口口径与旧表有差异，仅展示。Math n=3 的 M1+M2 自身 TPR 约为 11.29%，仍保留 10% 门槛。
 2. 按 Table 23、16 中对应 n 的 M1+M2 作为 0 分，按表格精度和 `scoring.py` 中的固定尺度计算有方向的变化。Dolly 四票分别为两列 NLL 的平均、Rep、ROUGE-L、5-Task。LAMBADA 已包含在 5-Task 中。Math 七票为两列 Chat、三列 Completion 的 numeric accuracy、NLL、Rep。strict accuracy 另存供检查。
-3. 同 n 先平均各 seed，再等权平均各 n。过线者按两个域中较低的分数排序，同分看两域均值。逐列变化和门槛失败原因保存在 `history.json`。以上尺度属于选模规则，自动权重只作用于训练。
-4. `champion.json` 仅在 R4 完成后生成。`dual_gain` 表示两域汇总分都高于 M1+M2，`best_tradeoff_only` 只给出最佳过线者、冠军留空，`no_eligible_method` 表示没有最终过线方法。不从失败候选中强行选冠军。
+3. 默认等权平均 n=1、2、3 的 seed 42 结果。过线者按两个域中较低的分数排序，同分看两域均值。逐列变化和门槛失败原因保存在 `history.json`。以上尺度属于选模规则，自动权重只作用于训练。
+4. 默认 R3 完成即生成 `champion.json`，单种子标准差为 null。`dual_gain` 表示两域汇总分都高于 M1+M2，`best_tradeoff_only` 只给出最佳过线者、冠军留空，`no_eligible_method` 表示没有最终过线方法。不从失败候选中强行选冠军。
 
 本流程沿用已经参与过选模的基准测试集，适合探索。新增训练种子衡量训练波动，不能替代独立评测集。双域综合提升也不能证明每一列都优于 Clean-SFT。冻结方法后，应单独验证并披露选模过程。
 

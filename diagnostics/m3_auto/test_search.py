@@ -60,26 +60,48 @@ class SearchTests(unittest.TestCase):
         rows[cross[1].tag]["gate"] = False
         self.assertFalse(eligible(rank(cross, rows)))
 
-    def test_two_workers_resume_barriers_and_replicates(self):
+    def test_seed_42_default_and_legacy_round_flag(self):
+        for argv in ([], ["--until", "4"], ["--until", "3"]):
+            options = search.parse(argv)
+            self.assertEqual((options.until, options.seeds), (3, ()))
+            with redirect_stdout(StringIO()) as log:
+                search.preview(options, controls(True))
+            self.assertIn("(14, 6, 8) = 28", log.getvalue())
+            self.assertNotIn("R4", log.getvalue())
+        self.assertEqual(search.parse(["--until", "1"]).until, 1)
+        self.assertEqual(search.parse(["--seeds", "43,44"]).until, 4)
+
+    def test_two_workers_resume_seed_42_only(self):
         prior = controls(True)
         executed = set()
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
-            out = Path(tmp)
+            out = Path(tmp) / "v1"
             runner = Jobs("test", "student", "teacher", 80)
             runner.out = out
             opts = search.parse([])
             cfg = search.signature(opts, runner, prior)
-            search.init_run(out, cfg, 1)
+            # Simulate an existing v1 run started with the previous defaults.
+            old = dict(cfg, seeds=[43, 44])
+            search.init_run(out, old, 4)
+            atomic(out / "champion.json", dict(champion="old"))
+            atomic(out / "jobs/cov_k8_n1_s43_dolly.json", {"job": "ignored"})
+            atomic(out / "squad/n1.json", dict(n=1, file="m3auto_v1_other_n1_s42_dolly.hash/runs/summary.json"))
             with self.assertRaises(ValueError):
-                search.init_run(out, dict(cfg, finalists=1), 1)
-            search.init_run(out, cfg, 4)
+                search.init_run(out, dict(cfg, finalists=1), 3)
+            with search.lock(out.parent / ".locks/gpu_1"):
+                with self.assertRaisesRegex(SystemExit, "Stop old workers"):
+                    search.init_run(out, cfg, 3)
+                self.assertEqual(read(out / "manifest.json")["until"], 4)
+                self.assertEqual(read(out / "champion.json")["champion"], "old")
+            search.init_run(out, cfg, 3)
+            self.assertEqual(read(out / "rounds/previous_champion.json")["champion"], "old")
+            self.assertEqual(read(out / "manifest.json")["config"]["seeds"], [])
 
             def execute(c, domain, guard):
                 self.assertNotIn(c.job(domain), executed)
                 if c.n > 1:
                     self.assertTrue(read(out / "rounds/r2.json")["complete"])
-                if c.seed != 42:
-                    self.assertTrue(read(out / "rounds/r3.json")["complete"])
+                self.assertEqual(c.seed, 42)
                 executed.add(c.job(domain))
                 sleep(.005)
                 m = scoring.pg(c.n)[domain].copy()
@@ -97,12 +119,19 @@ class SearchTests(unittest.TestCase):
                              for i in range(2)]
                     for fut in tasks:
                         fut.result(timeout=60)
-            self.assertEqual(len(executed), 36)
+            self.assertEqual(len(executed), 28)
+            self.assertFalse((out / "rounds/r4.json").exists())
+            self.assertTrue((out / "jobs/cov_k8_n1_s43_dolly.json").exists())
+            self.assertTrue(all(k.endswith("_s42") for k in read(out / "history.json")["cells"]))
             self.assertFalse(any(k.startswith("fixed_w0p3_k8_n1_s42") for k in executed))
             result = read(out / "champion.json")
             self.assertEqual(result["status"], "dual_gain")
-            self.assertEqual(result["metrics_by_n"]["1"]["seeds"], [42, 43, 44])
-            self.assertEqual(result["metrics_by_n"]["3"]["seeds"], [42])
+            self.assertEqual(result["final_round"], 3)
+            self.assertEqual(result["training_seeds"], [42])
+            self.assertEqual(result["squad"], [])
+            for n in ("1", "2", "3"):
+                self.assertEqual(result["metrics_by_n"][n]["seeds"], [42])
+                self.assertIsNone(result["metrics_by_n"][n]["dolly"]["avg5"]["std"])
             runner.execute = Mock(side_effect=AssertionError("Unexpected rerun"))
             search.work(opts, runner, prior, Mock())
             runner.execute.assert_not_called()

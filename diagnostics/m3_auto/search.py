@@ -16,7 +16,7 @@ from . import scoring
 from .gpu import GpuGuard, _memory
 from .jobs import Jobs, MATCHED, MATH_DATA, MATH_EVAL, ROOT, datasets, model_present, read
 from .plan import Cell, DOMAINS, FIRST, Method
-from .report import atomic, controls, refresh
+from .report import atomic, controls, refresh, squad_record
 
 
 @contextmanager
@@ -53,9 +53,10 @@ def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--gpu", default="0")
     p.add_argument("--run-id", default="v1", help="Shared by parallel workers")
-    p.add_argument("--until", type=int, choices=(1, 2, 3, 4), default=4, help="Stop after this round")
+    p.add_argument("--until", type=int, choices=(1, 2, 3, 4),
+                   help="Stop after this round (default R3 for seed 42)")
     p.add_argument("--finalists", type=int, choices=range(1, 6), default=2)
-    p.add_argument("--seeds", default="43,44", help="Additional R4 training seeds besides 42")
+    p.add_argument("--seeds", help="Opt in to R4 with a comma-separated list of extra training seeds")
     p.add_argument("--replicate-all", action="store_true", help="Repeat all n in R4 (default n=1 only)")
     p.add_argument("--fresh-controls", action="store_true", help="Retrain B 0.3/0.5 instead of reading n1 history")
     p.add_argument("--squad", action="store_true", help="Add full SQuAD for the final leader only")
@@ -68,12 +69,17 @@ def parse(argv=None):
     if not re.fullmatch(r"0|[1-9][0-9]*", args.gpu):
         p.error("Give one GPU index per worker")
     try:
-        args.seeds = tuple(int(s) for s in args.seeds.split(","))
+        args.seeds = tuple(int(s) for s in args.seeds.split(",")) if args.seeds else ()
     except ValueError:
         p.error("Expected comma separated integer seeds")
     if (len(set(args.seeds)) != len(args.seeds) or 42 in args.seeds
             or not all(0 <= s < 2**32 for s in args.seeds)):
         p.error("Extra seeds must be distinct, exclude 42 and fit in uint32")
+    if args.replicate_all and not args.seeds:
+        p.error("--replicate-all requires explicit extra --seeds")
+    # Even an old launch command with --until 4 must not implicitly add seeds.
+    last_round = 4 if args.seeds else 3
+    args.until = min(args.until or last_round, last_round)
     return args
 
 
@@ -87,8 +93,13 @@ def preview(args, prior):
     counts = (2 * (len(FIRST) - len(prior)), 6, 4 * args.finalists,
               2 * args.finalists * len(args.seeds) * (3 if args.replicate_all else 1))
     print(f"Maximum new single-domain trainings per round {counts[:args.until]} = {sum(counts[:args.until])}")
-    print("R2 refine passed methods. R3 compare finalists on n=1,2,3. "
-          f"R4 add seeds {args.seeds} on {'all n' if args.replicate_all else 'n=1'}.")
+    print("Training seed 42. R1 screen n=1.")
+    if args.until >= 2:
+        print("R2 refine passed methods.")
+    if args.until >= 3:
+        print("R3 compare finalists on n=1,2,3.")
+    if args.until == 4:
+        print(f"R4 add seeds {args.seeds} on {'all n' if args.replicate_all else 'n=1'}.")
     print("Exploratory ranking uses existing benchmark tests, not an independent validation split.")
 
 
@@ -166,12 +177,30 @@ def init_run(out, config, until, inputs=None):
     with lock(out / ".locks" / "state"):
         if manifest.exists():
             old = read(manifest)
-            if old["config"] != config:
+            # R1-R3 use seed 42 regardless of the old R4 plan. Allow dropping
+            # that plan in place, without relaxing any training or scoring checks.
+            single_seed = (until == 3 and not config["seeds"] and not config["replicate_all"]
+                           and old["config"].get("seeds")
+                           and dict(old["config"], seeds=[], replicate_all=False) == config)
+            if old["config"] != config and not single_seed:
                 raise ValueError("This run has different settings or code. Use the original options or a new --run-id.")
-            if old["until"] > until:
+            if old["until"] > until and not single_seed:
                 raise ValueError(f"Run already targets R{old['until']}. Use the same --until or a later round.")
             if any(inputs.get(k) != v for k, v in old["inputs"].items()):
                 raise ValueError("Dataset or model configuration changed. Use a new --run-id.")
+            if single_seed:
+                # Legacy R4 workers don't detect a shorter plan. They hold a
+                # per-GPU lock across jobs, including while waiting at a barrier.
+                if old["until"] == 4:
+                    for gpu_lock in (out.parent / ".locks").glob("gpu_*"):
+                        with lock(gpu_lock, blocking=False) as available:
+                            if not available:
+                                raise SystemExit(f"{gpu_lock.name} still has an M3 worker. Stop old workers "
+                                                 "before switching this run to seed 42.")
+                print("[resume] Keeping seed 42 jobs. Excluding all previous extra seeds.")
+                if (out / "champion.json").exists():
+                    atomic(out / "rounds" / "previous_champion.json", read(out / "champion.json"))
+                    atomic(out / "champion.json", dict(status="pending", champion=None, training_seeds=[42]))
         atomic(manifest, dict(config=config, inputs=inputs, until=until))
 
 
@@ -183,14 +212,15 @@ def work(args, runner, prior, guard):
     # leave the state lock before starting any external process.
     while True:
         with lock(locks / "state"):
-            if read(out / "manifest.json")["until"] > args.until:
-                print("A different worker extended the search. Stopping the shorter plan.")
+            manifest = read(out / "manifest.json")
+            if manifest["until"] != args.until or manifest["config"]["seeds"] != list(args.seeds):
+                print("The active round or seed plan changed. Stopping this worker.")
                 return
             todo, result = refresh(out, args, prior)
             if not todo and args.squad and result and result["best_eligible"]:
                 best = Method(**result["config"])
-                todo = [(Cell(best, n, 42), "squad") for n in (1, 2, 3)
-                        if not (out / "squad" / f"n{n}.json").is_file()]
+                done = {s["n"] for s in result["squad"]}
+                todo = [(Cell(best, n, 42), "squad") for n in (1, 2, 3) if n not in done]
         if not todo:
             print(f"[complete] R{args.until}  {out / 'M3_LEADERBOARD.md'}", flush=True)
             return
@@ -199,7 +229,7 @@ def work(args, runner, prior, guard):
             key = c.job(d)
             if key in failed:
                 continue
-            output = out / "squad" / f"n{c.n}.json" if d == "squad" else out / "jobs" / f"{key}.json"
+            output = squad_record(out, c) if d == "squad" else out / "jobs" / f"{key}.json"
             with lock(locks / key, blocking=False) as acquired:
                 if not acquired:
                     pending = True
@@ -247,11 +277,12 @@ def main():
     guard = GpuGuard(args.gpu)
     if args.check:
         return
+    # Serialize plan migration before new workers take their per-GPU locks.
+    init_run(runner.out, signature(args, runner, prior), args.until,
+             input_hashes(input_files(args, student, teacher)))
     with lock(runner.out.parent / ".locks" / f"gpu_{args.gpu}", blocking=False) as acquired:
         if not acquired:
             raise SystemExit(f"An M3 worker is already using GPU {args.gpu} in this checkout")
-        init_run(runner.out, signature(args, runner, prior), args.until,
-                 input_hashes(input_files(args, student, teacher)))
         with guard:
             work(args, runner, prior, guard)
 
