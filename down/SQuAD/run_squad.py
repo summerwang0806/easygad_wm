@@ -427,6 +427,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             tokenizer_path = model_path
         rules_path = resolve_path(raw_wn_rules) if raw_wn_rules is not None else None
+        if os.getenv("M3_GPU_HANDOFF") == "1":
+            from diagnostics.m3_auto.gpu import gpu_ready
+            gpu_ready()
         generator = LocalGenerator(
             model_path, tokenizer_path=tokenizer_path, device=DEVICE, dtype=DTYPE,
             max_input_tokens=MAX_INPUT_TOKENS, max_new_tokens=MAX_NEW_TOKENS, seed=SEED,

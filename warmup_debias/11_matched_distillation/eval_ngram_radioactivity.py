@@ -286,6 +286,9 @@ def run_blackbox_dolly_generation_and_score(
             p_ids = _render_prompt_ids(stu_tok, r["content"], max_prompt_len)
             prompts.append(stu_tok.decode(p_ids, skip_special_tokens=False))
 
+        if os.getenv("M3_GPU_HANDOFF") == "1":
+            from diagnostics.m3_auto.gpu import gpu_ready
+            gpu_ready()
         llm = LLM(
             model=model_path,
             tokenizer=model_path,

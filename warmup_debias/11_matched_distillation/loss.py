@@ -940,6 +940,7 @@ def forward_chunked_matched_and_stop_loss(
     unm_prefix_bank: Any = None,
     unm_ref_forward_fn: Any = None,
     unm_rng: Any = None,
+    balance_terms: dict[str, Any] | None = None,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
@@ -1263,6 +1264,10 @@ def forward_chunked_matched_and_stop_loss(
 
     denom_pos = float(max(1, plan.positions))
     loss_unm_pnce = (unm_pnce_sum_total / denom_pos) if (unm_pnce_sum_total is not None) else (zero_anchor * 0.0)
+    if balance_terms is not None:
+        # Keep the full logical-batch U tensor separate from the detached logs.
+        balance_terms["u"] = loss_unm_pnce
+        balance_terms["equal_fraction"] = plan.equal_weight / plan.total_weight if plan.total_weight else 0.0
     loss_unm_kl = (unm_kl_sum_total / denom_pos) if (unm_kl_sum_total is not None) else (zero_anchor * 0.0)
     loss_unm_ent = (unm_ent_sum_total / denom_pos) if (unm_ent_sum_total is not None) else (zero_anchor * 0.0)
 
@@ -1610,6 +1615,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     unm_prefix_bank: Any = None,
     unm_ref_forward_fn: Any = None,
     unm_rng: Any = None,
+    unm_balance: Any = None,
     rng: Any = None,
     swap_rng: Any = None,
     device: str | torch.device = "cpu",
@@ -1628,6 +1634,12 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     """
     if m3_weight > 0.0 and (only_prompt_swap or prompt_swap_weight > 0.0):
         raise ValueError("m3_weight > 0.0 cannot be combined with Prompt-Swap")
+    if unm_balance is not None and (
+        unm_mode != "pnce_base" or unm_pnce_scope != "unmatched_only"
+        or unm_prefix_bank is None or content_loss_mode != "matched"
+        or only_prompt_swap or prompt_swap_weight or unmatched_ce_weight or m3_weight
+    ):
+        raise ValueError("M3 balance requires matched loss and unmatched-only pnce_base without other auxiliary losses")
     if only_prompt_swap:
         if prompt_swap_weight <= 0.0:
             raise ValueError("only_prompt_swap=True requires prompt_swap_weight > 0.0")
@@ -1666,6 +1678,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
         return float(prompt_swap_weight) * swap_val, 0.0, 0.0, swap_val, stats
 
     if prompt_swap_weight <= 0.0:
+        balance_terms = {} if unm_balance is not None else None
         total_loss, loss_matched, loss_stop, stats = forward_chunked_matched_and_stop_loss(
             forward_fn,
             input_ids,
@@ -1700,10 +1713,17 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             unm_prefix_bank=unm_prefix_bank,
             unm_ref_forward_fn=unm_ref_forward_fn,
             unm_rng=unm_rng,
+            balance_terms=balance_terms,
             rng=rng,
             device=device,
         )
-        total_loss.backward()
+        if balance_terms is None:
+            total_loss.backward()
+        else:
+            total_loss = unm_balance.backward(
+                loss_matched, balance_terms["u"], float(stop_weight) * loss_stop,
+                balance_terms["equal_fraction"], stats,
+            )
         stats.update(
             {
                 "swap_pairs": 0,

@@ -386,6 +386,9 @@ def main() -> None:
     from vllm import LLM
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_path, trust_remote_code=True)
+    if os.getenv("M3_GPU_HANDOFF") == "1":
+        from diagnostics.m3_auto.gpu import gpu_ready
+        gpu_ready()
     llm = LLM(
         model=args.model_path,
         dtype="bfloat16",

@@ -13,7 +13,10 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 import copy
+import importlib
 import importlib.util
+import math
+import os
 from pathlib import Path
 import random
 import sys
@@ -61,6 +64,7 @@ def _load_unm_module() -> Any:
 
 def main() -> None:
     loss_mod = _load_loss_module()
+    balance_mod = importlib.import_module("warmup_debias.11_matched_distillation.m3_balance")
 
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_train_args(parser)
@@ -203,7 +207,13 @@ def main() -> None:
         "--unm-weight",
         type=float,
         default=1.0,
-        help="Weight on primary unmatched loss (natural token-mass scaled by |U|/N; default 1.0)",
+        help="U weight for fixed, pcgrad or alternate. Omit for automatic weighting policies.",
+    )
+    parser.add_argument(
+        "--unm-policy",
+        choices=balance_mod.POLICIES,
+        default="fixed",
+        help="Coordinate M and U. Non-fixed policies require unmatched-only pnce_base.",
     )
     parser.add_argument(
         "--unm-pnce-k",
@@ -277,6 +287,15 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.unm_policy != "fixed":
+        if (args.unm_mode != "pnce_base" or args.unm_pnce_scope != "unmatched_only"
+                or args.content_loss_mode != "matched" or args.only_prompt_swap
+                or args.prompt_swap_weight or args.unmatched_ce_weight or args.m3_weight):
+            parser.error("Non-fixed --unm-policy requires matched and unmatched-only pnce_base without other auxiliaries.")
+        if args.unm_policy in balance_mod.AUTO_WEIGHT and args.unm_weight != 1.0:
+            parser.error(f"{args.unm_policy} selects U weight automatically. Omit --unm-weight.")
+        if not math.isfinite(args.unm_weight) or args.unm_weight < 0 or args.unm_pnce_k < 1:
+            parser.error("Expected finite nonnegative --unm-weight and positive --unm-pnce-k.")
     if args.batch_size < 2:
         parser.error("--batch-size must be >= 2 for cross-response prefix matching.")
     if args.micro_batch_size < 1:
@@ -316,9 +335,19 @@ def main() -> None:
     dl_gen.manual_seed(int(args.seed))
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if os.getenv("M3_REQUIRE_CUDA") == "1" and device != "cuda":
+        raise RuntimeError("M3 search worker cannot see the assigned CUDA device")
     model_path = resolve_base_model(args.model_path)
 
-    model, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, device)
+    handoff = os.getenv("M3_GPU_HANDOFF") == "1"
+    # Load the CPU weights while the short handoff buffer is still held.
+    model, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, "cpu" if handoff else device)
+    if handoff:
+        from diagnostics.m3_auto.gpu import gpu_ready
+        gpu_ready()
+        model.to(device)
+    balance = (balance_mod.M3Balance(args.unm_policy, args.unm_weight, model.parameters())
+               if args.unm_mode == "pnce_base" and not args.prompt_swap_weight else None)
     if tokenizer.eos_token_id is None:
         raise ValueError(f"Tokenizer from {model_path} has no eos_token_id")
     eos_id = int(tokenizer.eos_token_id)
@@ -408,7 +437,8 @@ def main() -> None:
             for p_ref in unm_ref_model.parameters():
                 p_ref.requires_grad_(False)
         print(
-            f"[11_matched] Unmatched Supervision enabled: mode={args.unm_mode}, weight={args.unm_weight}, "
+            f"[11_matched] Unmatched Supervision enabled: mode={args.unm_mode}, "
+            f"policy={args.unm_policy}, weight={args.unm_weight}, "
             f"pnce_k={args.unm_pnce_k}, scope={args.unm_pnce_scope}, kl_w={args.unm_kl_weight}, "
             f"ent_conf={args.unm_ent_conf}, ref_ema={unm_ref_is_ema}, bank={unm_bank_meta}",
             flush=True,
@@ -580,11 +610,14 @@ def main() -> None:
                     unm_prefix_bank=unm_prefix_bank,
                     unm_ref_forward_fn=unm_ref_forward_fn if unm_ref_model is not None else None,
                     unm_rng=unm_rng,
+                    unm_balance=balance if args.unm_policy != "fixed" else None,
                     rng=pair_rng,
                     swap_rng=swap_rng,
                     device=device,
                 )
             )
+            if balance is not None and args.unm_policy == "fixed":
+                balance.record_fixed(stats)
             cum_dup_removed += int(stats.get("duplicate_pairs_removed", 0))
             max_node_deg_seen = max(max_node_deg_seen, int(stats.get("max_node_degree", 0)))
             cum_unm_pnce_pos += int(stats.get("unm_pnce_positions", 0))
@@ -608,7 +641,9 @@ def main() -> None:
                     pg_base,
                     schedule=args.lr_schedule,
                 )
-            grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip).item())
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(
+                model.parameters(), args.grad_clip, error_if_nonfinite=balance is not None
+            ).item())
             clipped = int(grad_norm > args.grad_clip)
             head_grad_norm = 0.0
             if m3_enabled and m3_head is not None:
@@ -663,6 +698,13 @@ def main() -> None:
                 inf_pct = (stats["informative"] / max(1, stats["total_pairs"])) * 100.0
                 clip_pct = (win_clipped / max(1, win_count)) * 100.0
                 unm_str = f", unm_ce={win_uloss / win_count:.4f}" if args.unmatched_ce_weight > 0.0 else ""
+                if balance is not None:
+                    bal = stats["unm_balance"]
+                    unm_str += (f", pnce(last)={stats['loss_unm_pnce']:.4f} "
+                                f"[{args.unm_policy} M={bal['m_weight']:.4f} U={bal['u_weight']:.4f}")
+                    if "cosine" in bal:
+                        unm_str += f" cos={bal['cosine']:+.4f} ratio={bal['grad_ratio']:.4f}"
+                    unm_str += "]"
                 m3_pct = (int(stats.get("m3_positions", 0)) / max(1, stats["unmatched_positions"])) * 100.0
                 m3_str = (
                     f", m3={win_m3loss / win_count:.4f} [u'={m3_pct:.1f}%, hgn={win_m3_hgnorm / win_count:.3f}]"
@@ -732,6 +774,8 @@ def main() -> None:
             "overall_max_node_degree": max_node_deg_seen,
             "unm_mode": str(args.unm_mode),
             "unm_weight": float(args.unm_weight),
+            "unm_policy": args.unm_policy,
+            "unm_balance": balance.summary() if balance is not None else None,
             "unm_pnce_k": int(args.unm_pnce_k),
             "unm_pnce_scope": str(args.unm_pnce_scope),
             "unm_kl_weight": float(args.unm_kl_weight),
