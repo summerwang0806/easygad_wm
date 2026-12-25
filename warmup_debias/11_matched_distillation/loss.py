@@ -40,7 +40,11 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
     inside each batch, with the original cross-response matching rule.
     """
 
-    def __init__(self, dataset, batch_size, pool_size, generator, eos_id, include_first_token, prefix_len: int = 1):
+    def __init__(self, dataset, batch_size, pool_size, generator, eos_id, include_first_token,
+                 prefix_len: int = 1, policy: str = "overlap"):
+        if policy not in ("overlap", "gain"):
+            raise ValueError(f"Unknown pool policy {policy!r}")
+        self.policy = policy
         if pool_size < batch_size or pool_size % batch_size:
             raise ValueError("pool_size must be a positive multiple of batch_size")
         if prefix_len < 1:
@@ -92,13 +96,28 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
             batch = [next(iter(remaining))]
             del remaining[batch[0]]
             seen = set()
+            once = set()
             scores = Counter()
             while len(batch) < self.batch_size:
-                for token in self.prefixes[batch[-1]] - seen:
+                # A prefix present in exactly one response unlocks two matched
+                # response-prefix incidences. Subsequent joins unlock only one.
+                # Use the same pool, inverse-sqrt DF and tie order as overlap.
+                current = self.prefixes[batch[-1]]
+                new = current - seen
+                gain = self.policy == "gain"
+                for token in new:
+                    increment = self.weights[token] * (2 if gain else 1)
                     for i in candidates[token]:
                         if i in remaining:
-                            scores[i] += self.weights[token]
-                seen.update(self.prefixes[batch[-1]])
+                            scores[i] += increment
+                if gain:
+                    for token in current & once:
+                        for i in candidates[token]:
+                            if i in remaining:
+                                scores[i] -= self.weights[token]
+                    once.difference_update(current)
+                    once.update(new)
+                seen.update(current)
                 chosen = max(remaining, key=scores.__getitem__)
                 del remaining[chosen]
                 batch.append(chosen)
@@ -124,6 +143,9 @@ class MatchedPairPlan:
     duplicate_pairs_removed: int = 0
     max_node_degree: int = 0
     effective_weight_entropy: float = 0.0
+    # No other response in the batch has the same eligible prefix. In
+    # particular, equal-target pairs must never enter this set.
+    structural_unmatched: list[tuple[int, int]] = field(default_factory=list)
 
     def covered_position_set(self) -> set[tuple[int, int]]:
         return set(zip(self.rows[::2], self.cols[::2]))
@@ -433,7 +455,7 @@ def build_matched_pair_plan(
         raise ValueError(f"num_partners must be >= 1, got {num_partners}")
     if prefix_len < 1:
         raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
-    if pair_dedupe not in ("none", "distinct", "canonical"):
+    if pair_dedupe not in ("none", "distinct", "canonical", "collapse"):
         raise ValueError(f"Unsupported pair_dedupe={pair_dedupe!r}")
     if pair_degree_norm not in ("none", "inv_sqrt", "inv_max", "sinkhorn"):
         raise ValueError(f"Unsupported pair_degree_norm={pair_degree_norm!r}")
@@ -489,13 +511,15 @@ def build_matched_pair_plan(
     right: list[tuple[int, int]] = []
     edge_keys: list[Any] = []
     sampled_locations = 0
+    structural_unmatched = []
     for prev_key, rows_map in groups.items():
         if len(rows_map) < 2:
+            structural_unmatched.extend(next(iter(rows_map.values())))
             continue
         for row, locations in rows_map.items():
             sampled_locations += len(locations)
             others = [pos for r, items in rows_map.items() if r != row for pos in items]
-            if pair_dedupe == "none":
+            if pair_dedupe in ("none", "collapse"):
                 for _ in range(num_partners):
                     left.extend(locations)
                     right.extend(rng.choices(others, k=len(locations)))
@@ -527,7 +551,7 @@ def build_matched_pair_plan(
 
     # Optional canonical undirected edge deduplication (strictly before inspecting targets y)
     dup_removed = 0
-    if pair_dedupe == "canonical" and left:
+    if pair_dedupe in ("canonical", "collapse") and left:
         seen_edges: set[tuple[tuple[int, int], tuple[int, int]]] = set()
         u_left: list[tuple[int, int]] = []
         u_right: list[tuple[int, int]] = []
@@ -605,6 +629,7 @@ def build_matched_pair_plan(
         duplicate_pairs_removed=dup_removed,
         max_node_degree=max_deg,
         effective_weight_entropy=weight_ent,
+        structural_unmatched=structural_unmatched,
     )
 
 
@@ -940,6 +965,7 @@ def forward_chunked_matched_and_stop_loss(
     unm_prefix_bank: Any = None,
     unm_ref_forward_fn: Any = None,
     unm_rng: Any = None,
+    local_u: Any = None,
     balance_terms: dict[str, Any] | None = None,
     rng: Any = None,
     device: str | torch.device = "cpu",
@@ -947,7 +973,7 @@ def forward_chunked_matched_and_stop_loss(
     """Run micro-batched forward passes while matching pairs across the FULL global batch.
 
     `forward_fn(mb_input_ids, mb_attention_mask)` returns unshifted `[mB, T_mb, V]` logits,
-    or `(mb_logits, mb_hidden)` when `m3_weight > 0.0`.
+    or `(mb_logits, mb_hidden)` for the old M3 head or local consistency.
     Each micro-batch trims trailing right-padding to its active sequence length and immediately
     frees the full `[mB, T_mb, V]` logit tensor after gathering sparse scalar entries.
 
@@ -1055,7 +1081,20 @@ def forward_chunked_matched_and_stop_loss(
     ref_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
 
     unm_mod = None
-    if unm_mode != "none" and plan.positions > 0:
+    if unm_mode in ("local_ema", "local_consistency"):
+        if local_u is None or local_u.mode != unm_mode:
+            raise ValueError(f"Missing matching local_u for {unm_mode}")
+        if (unm_weight != 1.0 or unm_prefix_bank is not None or unm_pnce_scope != "unmatched_only"
+                or unmatched_ce_weight or m3_weight or content_loss_mode != "matched" or balance_terms is not None):
+            raise ValueError("Local U requires plain matched loss without other auxiliary objectives")
+        # Sort before partitioning to keep the perturbation stream independent of micro-batch size.
+        for r, col in sorted(plan.structural_unmatched):
+            c = r // micro_batch_size
+            ref_chunk_rows[c].append(r - chunk_specs[c].r_start)
+            ref_chunk_cols[c].append(col)
+    elif local_u is not None:
+        raise ValueError("local_u requires local_ema or local_consistency")
+    elif unm_mode != "none" and plan.positions > 0:
         import importlib.util as _ilu
         from pathlib import Path as _Path
 
@@ -1104,6 +1143,7 @@ def forward_chunked_matched_and_stop_loss(
     unm_pnce_sum_total: torch.Tensor | None = None
     unm_pnce_count_total = 0
     unm_kl_sum_total: torch.Tensor | None = None
+    confidence_sum: torch.Tensor | None = None
     unm_kl_count_total = 0
     unm_ent_sum_total: torch.Tensor | None = None
     unm_ent_count_total = 0
@@ -1201,7 +1241,14 @@ def forward_chunked_matched_and_stop_loss(
             unm_pnce_sum_total = mb_pnce_sum if unm_pnce_sum_total is None else (unm_pnce_sum_total + mb_pnce_sum)
             unm_pnce_count_total += mb_pnce_n
 
-        if unm_mod is not None and ref_chunk_rows[c_idx]:
+        if local_u is not None and ref_chunk_rows[c_idx]:
+            mb_kl, confidence = local_u.loss_sum(
+                mb_ids, mb_mask, mb_logits, mb_hidden, ref_chunk_rows[c_idx], ref_chunk_cols[c_idx], eos_id
+            )
+            unm_kl_sum_total = mb_kl if unm_kl_sum_total is None else unm_kl_sum_total + mb_kl
+            confidence_sum = confidence if confidence_sum is None else confidence_sum + confidence
+            unm_kl_count_total += len(ref_chunk_rows[c_idx])
+        elif unm_mod is not None and ref_chunk_rows[c_idx]:
             if unm_ref_forward_fn is None:
                 raise ValueError(f"unm_ref_forward_fn is required for unm_mode={unm_mode!r}")
             ref_logits_full = unm_ref_forward_fn(mb_ids, mb_mask)
@@ -1228,7 +1275,7 @@ def forward_chunked_matched_and_stop_loss(
             stop_sum_total = mb_stop_sum if stop_sum_total is None else (stop_sum_total + mb_stop_sum)
             stop_count_total += mb_stop_n
 
-        del mb_logits, mb_hidden
+        del mb_logits, mb_hidden, fwd_out
 
     assert zero_anchor is not None
     if content_loss_mode == "matched":
@@ -1296,6 +1343,10 @@ def forward_chunked_matched_and_stop_loss(
     stats["unm_ent_positions"] = unm_ent_count_total
     stats["loss_unm_pnce"] = float(loss_unm_pnce.detach().item())
     stats["loss_unm_kl"] = float(loss_unm_kl.detach().item())
+    if local_u is not None:
+        if unm_kl_count_total != plan.positions - plan.sampled_locations:
+            raise RuntimeError("Structural unmatched count does not agree with the pair plan")
+        stats["local_confidence_sum"] = float(confidence_sum.item()) if confidence_sum is not None else 0.0
     stats["loss_unm_ent"] = float(loss_unm_ent.detach().item())
     stats["effective_total_covered"] = min(
         plan.positions,
@@ -1615,6 +1666,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     unm_prefix_bank: Any = None,
     unm_ref_forward_fn: Any = None,
     unm_rng: Any = None,
+    local_u: Any = None,
     unm_balance: Any = None,
     rng: Any = None,
     swap_rng: Any = None,
@@ -1632,6 +1684,8 @@ def forward_and_backward_matched_stop_and_prompt_swap(
 
     Returns `(total_loss_val, content_loss_val, stop_loss_val, swap_loss_val, stats)`.
     """
+    if unm_mode in ("local_ema", "local_consistency") and (only_prompt_swap or prompt_swap_weight > 0.0):
+        raise ValueError("Local U cannot be combined with Prompt-Swap")
     if m3_weight > 0.0 and (only_prompt_swap or prompt_swap_weight > 0.0):
         raise ValueError("m3_weight > 0.0 cannot be combined with Prompt-Swap")
     if unm_balance is not None and (
@@ -1713,6 +1767,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             unm_prefix_bank=unm_prefix_bank,
             unm_ref_forward_fn=unm_ref_forward_fn,
             unm_rng=unm_rng,
+            local_u=local_u,
             balance_terms=balance_terms,
             rng=rng,
             device=device,

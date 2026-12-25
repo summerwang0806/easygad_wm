@@ -56,15 +56,21 @@ def check_train(ckpt: Path, args: dict) -> dict:
     return {key: summary[key] for key in keys}
 
 
-def train_args(cell: Cell, domain: str, student: str, ckpt: Path) -> dict:
-    pool, partners = SAMPLER[cell.n]
-    m = cell.method
-    opts = dict(
-        model_path=student, train_file=datasets(domain, cell.n)[0], output_dir=str(ckpt),
+def base_train_args(n: int, seed: int, domain: str, student: str, ckpt: Path) -> dict:
+    pool, partners = SAMPLER[n]
+    return dict(
+        model_path=student, train_file=datasets(domain, n)[0], output_dir=str(ckpt),
         epochs=1 if domain == "dolly" else 2, batch_size=16, micro_batch_size=2,
         lr=1.5e-6 if domain == "dolly" else 1e-6, weight_decay=0.01, grad_clip=0.2,
-        warmup_ratio=0.03, lr_schedule="constant", stop_weight=1.0, seed=cell.seed,
-        match_pool_size=pool, num_partners=partners, prefix_len=cell.n,
+        warmup_ratio=0.03, lr_schedule="constant", stop_weight=1.0, seed=seed,
+        match_pool_size=pool, num_partners=partners, prefix_len=n,
+    )
+
+
+def train_args(cell: Cell, domain: str, student: str, ckpt: Path) -> dict:
+    m = cell.method
+    opts = base_train_args(cell.n, cell.seed, domain, student, ckpt)
+    opts.update(
         pair_dedupe="canonical", pair_degree_norm="sinkhorn", pair_sinkhorn_iters=5,
         pair_prefix_balance="ht_clipped", unm_mode="pnce_base", unm_policy=m.policy,
         unm_pnce_k=m.k, unm_pnce_scope="unmatched_only",
@@ -118,6 +124,10 @@ def previous_dolly(cell: Cell, student: str) -> dict | None:
 
 
 class Jobs:
+    training_args = staticmethod(train_args)
+    validate_training = staticmethod(check_train)
+    train_gb = 20.0
+
     def __init__(self, run_id: str, student: str, teacher: str, total_gb: float, reuse=True):
         self.out = Path("diagnostics/results/m3_auto") / run_id
         self.ckpt = Path("checkpoints/m3_auto") / run_id
@@ -135,15 +145,15 @@ class Jobs:
         ckpt = self.ckpt / job
         hf = str(ckpt / "hf_model")
         train, test, clean = datasets(domain, cell.n)
-        opts = train_args(cell, domain, self.student, ckpt)
+        opts = self.training_args(cell, domain, self.student, ckpt)
         flags = [x for key, val in opts.items() for x in ("--" + key.replace("_", "-"), str(val))]
 
         def run(args, gb=self.eval_gb):
             guard.run([sys.executable, *args], min_gb=gb, log_path=self.out / "logs" / f"{job}.log",
                       cwd=ROOT, wait_timeout_sec=300)
 
-        summary = validated(lambda: run([f"{MATCHED}/train.py", *flags], 20.0),
-                            lambda: check_train(ckpt, opts), ckpt / "train_summary.json")
+        summary = validated(lambda: run([f"{MATCHED}/train.py", *flags], self.train_gb),
+                            lambda: self.validate_training(ckpt, opts), ckpt / "train_summary.json")
         # A replaced checkpoint must never inherit prior generations or lm_eval caches.
         raw = self.out / "raw" / str((ckpt / "train_summary.json").stat().st_mtime_ns)
         common = ["--model-name", job, "--model-path", hf, "--gpu-memory-utilization", self.util, "--overwrite"]

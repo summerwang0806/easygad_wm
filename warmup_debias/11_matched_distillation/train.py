@@ -87,6 +87,10 @@ def main() -> None:
         help="Regroup this many shuffled examples by shared predecessor n-grams (0 keeps random batches)",
     )
     parser.add_argument(
+        "--match-pool-policy", choices=("overlap", "gain"), default="overlap",
+        help="Use the original overlap heuristic or marginal matched response-prefix coverage",
+    )
+    parser.add_argument(
         "--prefix-len",
         type=int,
         default=1,
@@ -158,9 +162,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--pair-dedupe",
-        choices=["none", "distinct", "canonical"],
+        choices=["none", "distinct", "canonical", "collapse"],
         default="none",
-        help="M3 Balanced Pair-Graph deduplication: none (legacy), distinct (without replacement), or canonical (unique undirected edges)",
+        help="none (legacy), distinct (without replacement), canonical (distinct then unique edges), "
+             "or collapse (same draws as none, retain one copy per undirected edge)",
     )
     parser.add_argument(
         "--pair-degree-norm",
@@ -195,13 +200,15 @@ def main() -> None:
             "pnce_zero",
             "base_kl",
             "ema_kl",
+            "local_ema",
+            "local_consistency",
             "ent_ce",
             "pnce_base_plus_base_kl",
             "pnce_ema_plus_base_kl",
             "pnce_ema_plus_ema_kl",
         ],
         default="none",
-        help="Watermark-safe unmatched-position supervision mode (default 'none')",
+        help="Unmatched-position supervision mode (default 'none')",
     )
     parser.add_argument(
         "--unm-weight",
@@ -287,6 +294,12 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    use_local = args.unm_mode in ("local_ema", "local_consistency")
+    if use_local and (args.unm_weight != 1.0 or args.unm_policy != "fixed" or args.unm_ema_temp != 1.0
+                      or args.unm_pnce_scope != "unmatched_only" or args.content_loss_mode != "matched"
+                      or args.only_prompt_swap or args.prompt_swap_weight or args.unmatched_ce_weight
+                      or args.m3_weight or args.random_control):
+        parser.error("Local U requires standard matching and default U controls without other auxiliaries.")
     if args.unm_policy != "fixed":
         if (args.unm_mode != "pnce_base" or args.unm_pnce_scope != "unmatched_only"
                 or args.content_loss_mode != "matched" or args.only_prompt_swap
@@ -302,6 +315,8 @@ def main() -> None:
         parser.error("--micro-batch-size must be >= 1.")
     if args.match_pool_size < 0 or args.match_pool_size % args.batch_size:
         parser.error("--match-pool-size must be zero or a positive multiple of --batch-size.")
+    if not args.match_pool_size and args.match_pool_policy != "overlap":
+        parser.error("--match-pool-policy gain requires a positive pool.")
     if args.prefix_len < 1:
         parser.error("--prefix-len must be >= 1.")
     if args.unmatched_ce_weight < 0.0:
@@ -366,7 +381,8 @@ def main() -> None:
     include_first = not args.exclude_first_token
     if args.match_pool_size:
         batch_sampler = loss_mod.PrefixBatchSampler(
-            ds, args.batch_size, args.match_pool_size, dl_gen, eos_id, include_first, prefix_len=args.prefix_len
+            ds, args.batch_size, args.match_pool_size, dl_gen, eos_id, include_first,
+            prefix_len=args.prefix_len, policy=args.match_pool_policy,
         )
     else:
         sampler = torch.utils.data.RandomSampler(ds, generator=dl_gen)
@@ -405,7 +421,16 @@ def main() -> None:
             flush=True,
         )
 
-    unm_mod = _load_unm_module() if args.unm_mode != "none" else None
+    local_u = None
+    if use_local:
+        local_mod = importlib.import_module("warmup_debias.11_matched_distillation.local_u")
+        local_u = local_mod.LocalU(model, args.unm_mode, args.seed, args.unm_ema_decay)
+        print(
+            f"[11_matched] {args.unm_mode} structural U only, confidence=sum(q^2), "
+            f"dropout={local_u.dropout:.5f}, EMA={local_u.decay if local_u.teacher is not None else None}",
+            flush=True,
+        )
+    unm_mod = _load_unm_module() if args.unm_mode != "none" and not use_local else None
     unm_prefix_bank: Any = None
     unm_bank_meta: dict[str, Any] = {}
     unm_ref_model: Any = None
@@ -473,11 +498,6 @@ def main() -> None:
         m3_head = m3_head_cpu.to(device)
         m3_head.train()
 
-        def _capture_pre_lm_head(_mod: Any, inputs: tuple[Any, ...]) -> None:
-            captured_last_hidden.clear()
-            captured_last_hidden.append(inputs[0])
-
-        lm_head_hook_handle = out_emb.register_forward_pre_hook(_capture_pre_lm_head)
         param_groups = [
             {"params": list(model.parameters()), "lr": args.lr, "base_lr": args.lr},
             {"params": list(m3_head.parameters()), "lr": m3_head_base_lr, "base_lr": m3_head_base_lr},
@@ -485,6 +505,13 @@ def main() -> None:
         optimizer = torch.optim.AdamW(param_groups, lr=args.lr, weight_decay=args.weight_decay, foreach=False)
     else:
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+
+    if m3_enabled or args.unm_mode == "local_consistency":
+        def _capture_pre_lm_head(_mod: Any, inputs: tuple[Any, ...]) -> None:
+            captured_last_hidden.clear()
+            captured_last_hidden.append(inputs[0])
+
+        lm_head_hook_handle = model.get_output_embeddings().register_forward_pre_hook(_capture_pre_lm_head)
 
     ps_require_boundary = not args.no_prompt_swap_boundary_match
     ps_enabled = args.prompt_swap_weight > 0.0
@@ -507,7 +534,7 @@ def main() -> None:
         amp_ctx = torch.amp.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else nullcontext()
         with amp_ctx:
             logits = model(input_ids=mb_ids, attention_mask=mb_mask).logits
-        if not m3_enabled:
+        if lm_head_hook_handle is None:
             return logits
         if not captured_last_hidden:
             raise RuntimeError("M3 pre-lm_head hook did not capture last_hidden_state.")
@@ -538,6 +565,7 @@ def main() -> None:
     max_node_deg_seen = 0
     cum_unm_pnce_pos = 0
     cum_unm_kl_pos = 0
+    cum_local_confidence = cum_local_loss = 0.0
     cum_unm_ent_pos = 0
     cum_eff_total_cov = 0
     cum_swap_pairs = 0
@@ -610,6 +638,7 @@ def main() -> None:
                     unm_prefix_bank=unm_prefix_bank,
                     unm_ref_forward_fn=unm_ref_forward_fn if unm_ref_model is not None else None,
                     unm_rng=unm_rng,
+                    local_u=local_u,
                     unm_balance=balance if args.unm_policy != "fixed" else None,
                     rng=pair_rng,
                     swap_rng=swap_rng,
@@ -622,6 +651,9 @@ def main() -> None:
             max_node_deg_seen = max(max_node_deg_seen, int(stats.get("max_node_degree", 0)))
             cum_unm_pnce_pos += int(stats.get("unm_pnce_positions", 0))
             cum_unm_kl_pos += int(stats.get("unm_kl_positions", 0))
+            if use_local:
+                cum_local_confidence += stats["local_confidence_sum"]
+                cum_local_loss += stats["loss_unm_kl"]
             cum_unm_ent_pos += int(stats.get("unm_ent_positions", 0))
             cum_eff_total_cov += int(stats.get("effective_total_covered", stats.get("covered_positions", 0)))
 
@@ -642,7 +674,7 @@ def main() -> None:
                     schedule=args.lr_schedule,
                 )
             grad_norm = float(torch.nn.utils.clip_grad_norm_(
-                model.parameters(), args.grad_clip, error_if_nonfinite=balance is not None
+                model.parameters(), args.grad_clip, error_if_nonfinite=balance is not None or use_local
             ).item())
             clipped = int(grad_norm > args.grad_clip)
             head_grad_norm = 0.0
@@ -654,6 +686,8 @@ def main() -> None:
             optimizer.zero_grad(set_to_none=True)
             if unm_mod is not None and unm_ref_is_ema and unm_ref_model is not None:
                 unm_mod.update_ema_model(unm_ref_model, model, decay=args.unm_ema_decay)
+            if local_u is not None:
+                local_u.after_step(model)
             global_step += 1
 
             cum_positions += stats["positions"]
@@ -698,6 +732,10 @@ def main() -> None:
                 inf_pct = (stats["informative"] / max(1, stats["total_pairs"])) * 100.0
                 clip_pct = (win_clipped / max(1, win_count)) * 100.0
                 unm_str = f", unm_ce={win_uloss / win_count:.4f}" if args.unmatched_ce_weight > 0.0 else ""
+                if use_local:
+                    unm_str += (f", {args.unm_mode}(last)={stats['loss_unm_kl']:.6g} "
+                                f"U={stats['unm_kl_positions']} "
+                                f"confidence={stats['local_confidence_sum']/max(1, stats['unm_kl_positions']):.4f}")
                 if balance is not None:
                     bal = stats["unm_balance"]
                     unm_str += (f", pnce(last)={stats['loss_unm_pnce']:.4f} "
@@ -781,6 +819,14 @@ def main() -> None:
             "unm_kl_weight": float(args.unm_kl_weight),
             "unm_ent_conf": float(args.unm_ent_conf),
             "unm_bank_meta": unm_bank_meta,
+            **({"local_u": {
+                "scope": "no_cross_response_match",
+                "weighting": "sum_q_squared",
+                "dropout": local_u.dropout,
+                "ema_decay": local_u.decay if local_u.teacher is not None else None,
+                "mean_confidence": cum_local_confidence / max(1, cum_unm_kl_pos),
+                "mean_loss": cum_local_loss / max(1, global_step),
+            }} if local_u is not None else {}),
             "overall_unm_pnce_positions": cum_unm_pnce_pos,
             "overall_unm_kl_positions": cum_unm_kl_pos,
             "overall_unm_ent_positions": cum_unm_ent_pos,
