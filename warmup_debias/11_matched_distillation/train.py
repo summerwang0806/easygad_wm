@@ -87,8 +87,8 @@ def main() -> None:
         help="Regroup this many shuffled examples by shared predecessor n-grams (0 keeps random batches)",
     )
     parser.add_argument(
-        "--match-pool-policy", choices=("overlap", "gain"), default="overlap",
-        help="Use the original overlap heuristic or marginal matched response-prefix coverage",
+        "--match-pool-policy", choices=("overlap", "gain", "norm_gain"), default="overlap",
+        help="Use the original overlap heuristic, marginal coverage gain, or sqrt-length-normalized gain with pool batch shuffle",
     )
     parser.add_argument(
         "--prefix-len",
@@ -186,10 +186,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--pair-dedupe",
-        choices=["none", "distinct", "canonical", "collapse"],
+        choices=["none", "distinct", "canonical", "collapse", "rb_cross", "rb_intra"],
         default="none",
         help="none (legacy), distinct (without replacement), canonical (distinct then unique edges), "
-             "or collapse (same draws as none, retain one copy per undirected edge)",
+             "collapse (same draws as none, retain one copy per undirected edge), "
+             "rb_cross (exact Rao-Blackwellized complete cross-response pair graph), "
+             "or rb_intra (rb_cross + intra-response fallback on structurally unmatched singleton prefixes)",
     )
     parser.add_argument(
         "--pair-degree-norm",
@@ -625,6 +627,8 @@ def main() -> None:
     cum_informative = 0
     cum_dup_removed = 0
     max_node_deg_seen = 0
+    cum_intra_pairs = 0
+    cum_intra_positions = 0
     cum_unm_pnce_pos = 0
     cum_unm_kl_pos = 0
     cum_local_confidence = cum_local_loss = 0.0
@@ -718,6 +722,8 @@ def main() -> None:
                 balance.record_fixed(stats)
             cum_dup_removed += int(stats.get("duplicate_pairs_removed", 0))
             max_node_deg_seen = max(max_node_deg_seen, int(stats.get("max_node_degree", 0)))
+            cum_intra_pairs += int(stats.get("intra_fallback_pairs", 0))
+            cum_intra_positions += int(stats.get("intra_fallback_positions", 0))
             cum_unm_pnce_pos += int(stats.get("unm_pnce_positions", 0))
             cum_unm_kl_pos += int(stats.get("unm_kl_positions", 0))
             if use_local:
@@ -902,6 +908,8 @@ def main() -> None:
             "pair_prefix_balance": prefix_balance_meta,
             "overall_duplicate_pairs_removed": cum_dup_removed,
             "overall_max_node_degree": max_node_deg_seen,
+            "overall_intra_fallback_pairs": cum_intra_pairs,
+            "overall_intra_fallback_positions": cum_intra_positions,
             "unm_mode": str(args.unm_mode),
             "unm_weight": float(args.unm_weight),
             "unm_policy": args.unm_policy,

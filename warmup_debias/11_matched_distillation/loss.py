@@ -42,9 +42,10 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
 
     def __init__(self, dataset, batch_size, pool_size, generator, eos_id, include_first_token,
                  prefix_len: int = 1, policy: str = "overlap"):
-        if policy not in ("overlap", "gain"):
+        if policy not in ("overlap", "gain", "norm_gain"):
             raise ValueError(f"Unknown pool policy {policy!r}")
         self.policy = policy
+        self._gen = generator
         if pool_size < batch_size or pool_size % batch_size:
             raise ValueError("pool_size must be a positive multiple of batch_size")
         if prefix_len < 1:
@@ -90,8 +91,13 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
             for token in self.prefixes[i]:
                 candidates[token].append(i)
 
+        gain = self.policy in ("gain", "norm_gain")
+        norm = self.policy == "norm_gain"
+        denom = {i: math.sqrt(max(len(self.prefixes[i]), 1)) for i in pool} if norm else None
+
         # Dictionary order breaks ties in the original shuffled order.
         remaining = dict.fromkeys(pool)
+        batches = []
         while remaining:
             batch = [next(iter(remaining))]
             del remaining[batch[0]]
@@ -101,10 +107,10 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
             while len(batch) < self.batch_size:
                 # A prefix present in exactly one response unlocks two matched
                 # response-prefix incidences. Subsequent joins unlock only one.
-                # Use the same pool, inverse-sqrt DF and tie order as overlap.
+                # norm_gain divides by sqrt(|prefixes_i|) so short responses are not
+                # starved to the tail of the pool, then shuffles yielded batches.
                 current = self.prefixes[batch[-1]]
                 new = current - seen
-                gain = self.policy == "gain"
                 for token in new:
                     increment = self.weights[token] * (2 if gain else 1)
                     for i in candidates[token]:
@@ -118,10 +124,21 @@ class PrefixBatchSampler(torch.utils.data.BatchSampler):
                     once.difference_update(current)
                     once.update(new)
                 seen.update(current)
-                chosen = max(remaining, key=scores.__getitem__)
+                if norm:
+                    assert denom is not None
+                    chosen = max(remaining, key=lambda i: scores[i] / denom[i])
+                else:
+                    chosen = max(remaining, key=scores.__getitem__)
                 del remaining[chosen]
                 batch.append(chosen)
-            yield batch
+            if norm:
+                batches.append(batch)
+            else:
+                yield batch
+        if norm and batches:
+            order = torch.randperm(len(batches), generator=self._gen).tolist()
+            for idx in order:
+                yield batches[idx]
 
 
 @dataclass
@@ -143,6 +160,8 @@ class MatchedPairPlan:
     duplicate_pairs_removed: int = 0
     max_node_degree: int = 0
     effective_weight_entropy: float = 0.0
+    intra_fallback_pairs: int = 0
+    intra_fallback_positions: int = 0
     # No other response in the batch has the same eligible prefix. In
     # particular, equal-target pairs must never enter this set.
     structural_unmatched: list[tuple[int, int]] = field(default_factory=list)
@@ -163,6 +182,8 @@ class MatchedPairPlan:
             "duplicate_pairs_removed": self.duplicate_pairs_removed,
             "max_node_degree": self.max_node_degree,
             "effective_weight_entropy": self.effective_weight_entropy,
+            "intra_fallback_pairs": self.intra_fallback_pairs,
+            "intra_fallback_positions": self.intra_fallback_positions,
         }
 
 
@@ -455,10 +476,18 @@ def build_matched_pair_plan(
         raise ValueError(f"num_partners must be >= 1, got {num_partners}")
     if prefix_len < 1:
         raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
-    if pair_dedupe not in ("none", "distinct", "canonical", "collapse"):
+    if pair_dedupe not in ("none", "distinct", "canonical", "collapse", "rb_cross", "rb_intra"):
         raise ValueError(f"Unsupported pair_dedupe={pair_dedupe!r}")
     if pair_degree_norm not in ("none", "inv_sqrt", "inv_max", "sinkhorn"):
         raise ValueError(f"Unsupported pair_degree_norm={pair_degree_norm!r}")
+    if pair_dedupe in ("rb_cross", "rb_intra"):
+        if random_control:
+            raise ValueError(f"random_control=True is not supported with pair_dedupe={pair_dedupe!r}")
+        if pair_degree_norm != "none":
+            raise ValueError(
+                f"pair_dedupe={pair_dedupe!r} already applies exact Rao-Blackwell degree balancing; "
+                f"expected pair_degree_norm='none', got {pair_degree_norm!r}"
+            )
     if include_first_token and input_ids is None:
         raise ValueError("input_ids [B, T] is required when include_first_token=True")
     if input_ids is not None and input_ids.shape != labels.shape:
@@ -506,6 +535,123 @@ def build_matched_pair_plan(
             eligible_cols.append(t)
             eligible_targets.append(target)
             n_positions += 1
+
+    if pair_dedupe in ("rb_cross", "rb_intra"):
+        # Exact Rao-Blackwellized Complete Pair-Graph Expectation.
+        # Every unordered edge {p, q} is evaluated once with closed-form node-balanced weight
+        # w({p, q}) = 0.5 * (1/|N(p)| + 1/|N(q)|), strictly target-free (exact zero watermark bias).
+        e_rows: list[int] = []
+        e_cols: list[int] = []
+        e_toks: list[int] = []
+        e_weights: list[float] = []
+        total_pairs_rb = 0
+        total_weight_rb = 0.0
+        equal_weight_rb = 0.0
+        sampled_locations = 0
+        intra_pairs_rb = 0
+        intra_positions_rb = 0
+        structural_unmatched: list[tuple[int, int]] = []
+        max_deg_rb = 0
+        w_log_w_sum = 0.0
+        allow_intra = pair_dedupe == "rb_intra"
+
+        for prev_key, rows_map in groups.items():
+            pref_w = float(prefix_weights.get(prev_key, 1.0)) if prefix_weights is not None else 1.0
+            if len(rows_map) < 2:
+                locs = next(iter(rows_map.values()))
+                m = len(locs)
+                if not allow_intra or m < 2:
+                    structural_unmatched.extend(locs)
+                    continue
+                sampled_locations += m
+                intra_positions_rb += m
+                deg_in = m - 1
+                if deg_in > max_deg_rb:
+                    max_deg_rb = deg_in
+                w_in = (1.0 / float(deg_in)) * pref_w
+                n_edges_in = (m * (m - 1)) // 2
+                total_pairs_rb += n_edges_in
+                intra_pairs_rb += n_edges_in
+                total_weight_rb += n_edges_in * w_in
+                if w_in > 0.0:
+                    w_log_w_sum += n_edges_in * w_in * math.log(w_in)
+                for u_i in range(m):
+                    i, t = locs[u_i]
+                    a = y_cpu[i][t + 1]
+                    for u_j in range(u_i + 1, m):
+                        j, s = locs[u_j]
+                        b = y_cpu[j][s + 1]
+                        if a != b:
+                            e_rows.extend((i, i, j, j))
+                            e_cols.extend((t, t, s, s))
+                            e_toks.extend((a, b, b, a))
+                            e_weights.append(w_in)
+                        else:
+                            equal_weight_rb += w_in
+                continue
+
+            row_locs = list(rows_map.values())
+            n_u = sum(len(locs) for locs in row_locs)
+            sampled_locations += n_u
+            n_rows = len(row_locs)
+            for idx_a in range(n_rows):
+                locs_a = row_locs[idx_a]
+                c_a = len(locs_a)
+                deg_a = n_u - c_a
+                if deg_a > max_deg_rb:
+                    max_deg_rb = deg_a
+                inv_a = 1.0 / float(deg_a)
+                for idx_b in range(idx_a + 1, n_rows):
+                    locs_b = row_locs[idx_b]
+                    c_b = len(locs_b)
+                    deg_b = n_u - c_b
+                    if deg_b > max_deg_rb:
+                        max_deg_rb = deg_b
+                    w_ab = 0.5 * (inv_a + 1.0 / float(deg_b)) * pref_w
+                    n_edges_ab = c_a * c_b
+                    total_pairs_rb += n_edges_ab
+                    total_weight_rb += n_edges_ab * w_ab
+                    if w_ab > 0.0:
+                        w_log_w_sum += n_edges_ab * w_ab * math.log(w_ab)
+                    for i, t in locs_a:
+                        a = y_cpu[i][t + 1]
+                        for j, s in locs_b:
+                            b = y_cpu[j][s + 1]
+                            if a != b:
+                                e_rows.extend((i, i, j, j))
+                                e_cols.extend((t, t, s, s))
+                                e_toks.extend((a, b, b, a))
+                                e_weights.append(w_ab)
+                            else:
+                                equal_weight_rb += w_ab
+
+        if total_weight_rb > 0.0:
+            weight_ent_rb = math.log(total_weight_rb) - (w_log_w_sum / total_weight_rb)
+        else:
+            weight_ent_rb = 0.0
+
+        return MatchedPairPlan(
+            positions=n_positions,
+            sampled_locations=sampled_locations,
+            total_pairs=total_pairs_rb,
+            informative_pairs=len(e_rows) // 4,
+            different_prefix=0,
+            rows=e_rows,
+            cols=e_cols,
+            toks=e_toks,
+            eligible_rows=eligible_rows,
+            eligible_cols=eligible_cols,
+            eligible_targets=eligible_targets,
+            pair_weights=e_weights,
+            total_weight=total_weight_rb,
+            equal_weight=equal_weight_rb,
+            duplicate_pairs_removed=0,
+            max_node_degree=max_deg_rb,
+            effective_weight_entropy=weight_ent_rb,
+            intra_fallback_pairs=intra_pairs_rb,
+            intra_fallback_positions=intra_positions_rb,
+            structural_unmatched=structural_unmatched,
+        )
 
     left: list[tuple[int, int]] = []
     right: list[tuple[int, int]] = []
@@ -712,33 +858,43 @@ def prepare_microbatch_gather_plan(
     batch_size: int,
     micro_batch_size: int,
 ) -> tuple[list[ChunkGatherSpec], list[int]]:
-    """Partition flat query triples `(row, col, tok)` across micro-batches `[r_start, r_end)`.
+    """Partition and deduplicate flat query triples `(row, col, tok)` across micro-batches `[r_start, r_end)`.
 
     Returns `(chunk_specs, inv_perm)` such that concatenating `logits_chunk[local_rows, cols, toks]`
-    across all chunks and indexing with `inv_perm` reconstructs the exact original `4 * M` flat order.
+    across all chunks and indexing with `inv_perm` reconstructs the exact original `4 * M` flat order
+    while gathering each unique `(row, col, tok)` triple at most once per micro-batch.
     """
     if micro_batch_size < 1:
         raise ValueError(f"micro_batch_size must be >= 1, got {micro_batch_size}")
     num_chunks = (batch_size + micro_batch_size - 1) // micro_batch_size
     chunk_specs: list[ChunkGatherSpec] = []
-    chunk_orig_indices: list[list[int]] = [[] for _ in range(num_chunks)]
+    chunk_lookup: list[dict[tuple[int, int, int], int]] = [{} for _ in range(num_chunks)]
     for c in range(num_chunks):
         rs = c * micro_batch_size
         re = min(batch_size, rs + micro_batch_size)
         chunk_specs.append(ChunkGatherSpec(r_start=rs, r_end=re, local_rows=[], cols=[], toks=[]))
 
-    for flat_idx, (r, col, tok) in enumerate(zip(plan.rows, plan.cols, plan.toks)):
+    flat_chunk_and_local: list[tuple[int, int]] = []
+    for r, col, tok in zip(plan.rows, plan.cols, plan.toks):
         c = r // micro_batch_size
         spec = chunk_specs[c]
-        spec.local_rows.append(r - spec.r_start)
-        spec.cols.append(col)
-        spec.toks.append(tok)
-        chunk_orig_indices[c].append(flat_idx)
+        lr = r - spec.r_start
+        key = (lr, col, tok)
+        local_idx = chunk_lookup[c].get(key)
+        if local_idx is None:
+            local_idx = len(spec.local_rows)
+            chunk_lookup[c][key] = local_idx
+            spec.local_rows.append(lr)
+            spec.cols.append(col)
+            spec.toks.append(tok)
+        flat_chunk_and_local.append((c, local_idx))
 
-    concat_order = [idx for sub in chunk_orig_indices for idx in sub]
-    inv_perm = [0] * len(concat_order)
-    for pos_in_cat, orig_idx in enumerate(concat_order):
-        inv_perm[orig_idx] = pos_in_cat
+    offsets: list[int] = []
+    off = 0
+    for spec in chunk_specs:
+        offsets.append(off)
+        off += len(spec.local_rows)
+    inv_perm = [offsets[c] + local_idx for c, local_idx in flat_chunk_and_local]
     return chunk_specs, inv_perm
 
 
