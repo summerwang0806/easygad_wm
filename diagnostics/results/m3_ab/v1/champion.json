@@ -1,0 +1,173 @@
+{
+  "stages": [
+    {
+      "round": 1,
+      "name": "n2 main effects",
+      "required": [
+        "A_edge_n2_s42_math",
+        "A_gain_n2_s42_math",
+        "B_ema_n2_s42_math",
+        "B_view_n2_s42_math",
+        "A_edge_n2_s42_dolly",
+        "A_gain_n2_s42_dolly",
+        "B_ema_n2_s42_dolly",
+        "B_view_n2_s42_dolly"
+      ],
+      "pending": []
+    },
+    {
+      "round": 2,
+      "name": "n2 interactions",
+      "required": [
+        "A_gain_edge_n2_s42_math",
+        "B_ema_edge_n2_s42_math",
+        "A_gain_edge_n2_s42_dolly",
+        "B_ema_edge_n2_s42_dolly"
+      ],
+      "pending": []
+    },
+    {
+      "round": 3,
+      "name": "n3 Math gate",
+      "required": [
+        "A_edge_n3_s42_math",
+        "B_ema_n3_s42_math"
+      ],
+      "pending": []
+    },
+    {
+      "round": 4,
+      "name": "complete n1 and n3",
+      "required": [
+        "A_edge_n3_s42_dolly",
+        "B_ema_n3_s42_dolly",
+        "A_edge_n1_s42_math",
+        "B_ema_n1_s42_math",
+        "A_edge_n1_s42_dolly",
+        "B_ema_n1_s42_dolly"
+      ],
+      "pending": []
+    }
+  ],
+  "screen": {
+    "A_edge": {
+      "summary": {
+        "gate": true,
+        "reasons": [],
+        "dolly_score": 0.2275,
+        "math_score": -0.0083333333,
+        "score": -0.0083333333,
+        "mean_score": 0.10958333335,
+        "avg5_delta": -0.2,
+        "math_acc_delta": -0.238
+      },
+      "rejected": []
+    },
+    "A_gain_edge": {
+      "summary": {
+        "gate": true,
+        "reasons": [],
+        "dolly_score": 1.2125,
+        "math_score": -0.304047619,
+        "score": -0.304047619,
+        "mean_score": 0.45422619049999996,
+        "avg5_delta": 0.98,
+        "math_acc_delta": -1.03
+      },
+      "rejected": []
+    },
+    "B_ema": {
+      "summary": {
+        "gate": true,
+        "reasons": [],
+        "dolly_score": 0.9925,
+        "math_score": -0.9683333333,
+        "score": -0.9683333333,
+        "mean_score": 0.012083333350000003,
+        "avg5_delta": 0.6,
+        "math_acc_delta": -2.882
+      },
+      "rejected": []
+    },
+    "B_view": {
+      "summary": {
+        "gate": true,
+        "reasons": [],
+        "dolly_score": -15.4216666667,
+        "math_score": -2.4661904762,
+        "score": -15.4216666667,
+        "mean_score": -8.94392857145,
+        "avg5_delta": -3.22,
+        "math_acc_delta": 0.664
+      },
+      "rejected": [
+        "nonpositive two-domain mean"
+      ]
+    },
+    "B_ema_edge": {
+      "summary": {
+        "gate": true,
+        "reasons": [],
+        "dolly_score": 0.9275,
+        "math_score": -1.0561904762,
+        "score": -1.0561904762,
+        "mean_score": -0.06434523810000004,
+        "avg5_delta": 0.47,
+        "math_acc_delta": -3.168
+      },
+      "rejected": [
+        "nonpositive two-domain mean",
+        "no mean gain over B_ema",
+        "no mean gain over A_edge"
+      ]
+    }
+  },
+  "finalists": [
+    "A_edge",
+    "B_ema"
+  ],
+  "n3_rejections": {},
+  "final": {
+    "A_edge": {
+      "summary": {
+        "gate": false,
+        "reasons": [
+          "n=1 seed=? math |bb_sander_z|=1.7340>1.65",
+          "n=3 seed=? dolly |bb_sander_z|=1.7785>1.65"
+        ],
+        "dolly_score": -0.013055555566666663,
+        "math_score": 0.17174603176666667,
+        "score": -0.013055555566666663,
+        "mean_score": 0.0793452381,
+        "avg5_delta": -0.02,
+        "math_acc_delta": 0.3373333333333333
+      },
+      "rejected": [
+        "n=1 seed=? math |bb_sander_z|=1.7340>1.65",
+        "n=3 seed=? dolly |bb_sander_z|=1.7785>1.65",
+        "not above M1+M2 in both domains",
+        "mean Dolly 5T or mean Math task accuracy regressed"
+      ]
+    },
+    "B_ema": {
+      "summary": {
+        "gate": true,
+        "reasons": [],
+        "dolly_score": 0.2963888889,
+        "math_score": -0.7059523809333333,
+        "score": -0.7059523809333333,
+        "mean_score": -0.20478174601666668,
+        "avg5_delta": 0.57,
+        "math_acc_delta": -2.1526666666666667
+      },
+      "rejected": [
+        "nonpositive two-domain mean",
+        "not above M1+M2 in both domains",
+        "mean Dolly 5T or mean Math task accuracy regressed"
+      ]
+    }
+  },
+  "status": "no_eligible_method",
+  "champion": null,
+  "provisional": null
+}
