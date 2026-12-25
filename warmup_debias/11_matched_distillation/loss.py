@@ -966,6 +966,8 @@ def forward_chunked_matched_and_stop_loss(
     unm_ref_forward_fn: Any = None,
     unm_rng: Any = None,
     local_u: Any = None,
+    horizon_mtp: Any = None,
+    mtp_weight: float = 0.0,
     balance_terms: dict[str, Any] | None = None,
     rng: Any = None,
     device: str | torch.device = "cpu",
@@ -1142,6 +1144,30 @@ def forward_chunked_matched_and_stop_loss(
     m3_count_total = 0
     unm_pnce_sum_total: torch.Tensor | None = None
     unm_pnce_count_total = 0
+    mtp_chunk_rows: list[list[int]] = [[] for _ in range(num_chunks)]
+    mtp_chunk_cols: list[list[int]] = [[] for _ in range(num_chunks)]
+    mtp_chunk_toks: list[list[int]] = [[] for _ in range(num_chunks)]
+    mtp_collisions_total = 0
+    mtp_sum_total: torch.Tensor | None = None
+    mtp_count_total = 0
+    if horizon_mtp is not None and mtp_weight > 0.0:
+        import importlib as _imp
+
+        _mtp_mod = _imp.import_module("warmup_debias.11_matched_distillation.mtp")
+        allowed_mtp = set(plan.structural_unmatched) if horizon_mtp.scope == "unmatched" else None
+        m_rows, m_cols, m_toks, mtp_collisions_total = _mtp_mod.build_mtp_targets(
+            input_ids,
+            labels,
+            eos_id,
+            horizon=horizon_mtp.horizon,
+            prefix_len=prefix_len,
+            allowed_targets=allowed_mtp,
+        )
+        for r, col, tok in zip(m_rows, m_cols, m_toks):
+            c = r // micro_batch_size
+            mtp_chunk_rows[c].append(r - chunk_specs[c].r_start)
+            mtp_chunk_cols[c].append(col)
+            mtp_chunk_toks[c].append(tok)
     unm_kl_sum_total: torch.Tensor | None = None
     confidence_sum: torch.Tensor | None = None
     unm_kl_count_total = 0
@@ -1171,6 +1197,8 @@ def forward_chunked_matched_and_stop_loss(
             max_len = max(max_len, max(pnce_chunk_cols[c_idx]) + 2)
         if ref_chunk_cols[c_idx]:
             max_len = max(max_len, max(ref_chunk_cols[c_idx]) + 2)
+        if mtp_chunk_cols[c_idx]:
+            max_len = max(max_len, max(mtp_chunk_cols[c_idx]) + horizon_mtp.horizon + 1)
         max_len = min(max_len, input_ids.size(1))
 
         mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
@@ -1179,9 +1207,13 @@ def forward_chunked_matched_and_stop_loss(
 
         fwd_out = forward_fn(mb_ids, mb_mask)
         if isinstance(fwd_out, tuple):
-            mb_logits, mb_hidden = fwd_out
+            if len(fwd_out) == 3:
+                mb_logits, mb_hidden, mb_mtp_pack = fwd_out
+            else:
+                mb_logits, mb_hidden = fwd_out
+                mb_mtp_pack = None
         else:
-            mb_logits, mb_hidden = fwd_out, None
+            mb_logits, mb_hidden, mb_mtp_pack = fwd_out, None, None
 
         if zero_anchor is None:
             zero_anchor = mb_logits[0, 0, 0].float() * 0.0
@@ -1270,12 +1302,28 @@ def forward_chunked_matched_and_stop_loss(
                 unm_kl_count_total += len(ref_chunk_rows[c_idx])
             del ref_logits_full, stu_sub, ref_sub
 
+        if horizon_mtp is not None and mtp_weight > 0.0 and mtp_chunk_rows[c_idx]:
+            if mb_mtp_pack is None:
+                raise ValueError("forward_fn must return (logits, last_hidden, mtp_pack) when horizon_mtp is enabled")
+            penult_h, meta_args, meta_kwargs = mb_mtp_pack
+            mb_mtp_sum = horizon_mtp.loss_sum(
+                penult_h,
+                meta_args,
+                meta_kwargs,
+                mtp_chunk_rows[c_idx],
+                mtp_chunk_cols[c_idx],
+                mtp_chunk_toks[c_idx],
+                eos_id,
+            )
+            mtp_sum_total = mb_mtp_sum if mtp_sum_total is None else (mtp_sum_total + mb_mtp_sum)
+            mtp_count_total += len(mtp_chunk_rows[c_idx])
+
         if stop_weight != 0.0:
             mb_stop_sum, mb_stop_n = binary_stopping_loss_sum(mb_logits, mb_lbl, eos_id)
             stop_sum_total = mb_stop_sum if stop_sum_total is None else (stop_sum_total + mb_stop_sum)
             stop_count_total += mb_stop_n
 
-        del mb_logits, mb_hidden, fwd_out
+        del mb_logits, mb_hidden, mb_mtp_pack, fwd_out
 
     assert zero_anchor is not None
     if content_loss_mode == "matched":
@@ -1318,6 +1366,11 @@ def forward_chunked_matched_and_stop_loss(
     loss_unm_kl = (unm_kl_sum_total / denom_pos) if (unm_kl_sum_total is not None) else (zero_anchor * 0.0)
     loss_unm_ent = (unm_ent_sum_total / denom_pos) if (unm_ent_sum_total is not None) else (zero_anchor * 0.0)
 
+    if horizon_mtp is not None and mtp_weight > 0.0 and mtp_sum_total is not None and mtp_count_total > 0:
+        loss_mtp = mtp_sum_total / float(mtp_count_total)
+    else:
+        loss_mtp = zero_anchor * 0.0
+
     is_hybrid_kl = unm_mode.endswith("_plus_base_kl") or unm_mode.endswith("_plus_ema_kl")
     kl_eff_w = float(unm_kl_weight) if is_hybrid_kl else float(unm_weight)
 
@@ -1326,6 +1379,7 @@ def forward_chunked_matched_and_stop_loss(
         + float(unmatched_ce_weight) * loss_unmatched_ce
         + float(stop_weight) * loss_stop
         + float(m3_weight) * loss_m3
+        + float(mtp_weight) * loss_mtp
         + float(unm_weight) * loss_unm_pnce
         + kl_eff_w * loss_unm_kl
         + float(unm_weight) * loss_unm_ent
@@ -1336,6 +1390,9 @@ def forward_chunked_matched_and_stop_loss(
     stats["loss_unmatched_ce"] = float(loss_unmatched_ce.detach().item())
     stats["m3_positions"] = m3_count_total
     stats["loss_m3"] = float(loss_m3.detach().item())
+    stats["mtp_positions"] = mtp_count_total
+    stats["mtp_collisions"] = mtp_collisions_total
+    stats["loss_mtp"] = float(loss_mtp.detach().item())
     stats["unm_mode"] = unm_mode
     stats["unm_pnce_positions"] = unm_pnce_count_total
     stats["unm_pnce_unmatched_positions"] = pnce_unmatched_count
@@ -1667,6 +1724,8 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     unm_ref_forward_fn: Any = None,
     unm_rng: Any = None,
     local_u: Any = None,
+    horizon_mtp: Any = None,
+    mtp_weight: float = 0.0,
     unm_balance: Any = None,
     rng: Any = None,
     swap_rng: Any = None,
@@ -1768,6 +1827,8 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             unm_ref_forward_fn=unm_ref_forward_fn,
             unm_rng=unm_rng,
             local_u=local_u,
+            horizon_mtp=horizon_mtp,
+            mtp_weight=mtp_weight,
             balance_terms=balance_terms,
             rng=rng,
             device=device,

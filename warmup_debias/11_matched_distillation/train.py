@@ -161,6 +161,30 @@ def main() -> None:
         help="Separate gradient clip norm for M3 prediction head W so backbone grad_clip is unaffected",
     )
     parser.add_argument(
+        "--mtp-horizon",
+        type=int,
+        default=0,
+        help="Watermark-blind horizon-shifted MTP step k (0 = disabled; >=2 predicts y_{t+k} hiding key y_{t+k-1})",
+    )
+    parser.add_argument(
+        "--mtp-weight",
+        type=float,
+        default=0.0,
+        help="Loss weight on HorizonMTP cross-entropy (default 0.0 = disabled)",
+    )
+    parser.add_argument(
+        "--mtp-lr-mult",
+        type=float,
+        default=20.0,
+        help="Learning rate multiplier for the disposable HorizonMTP auxiliary block relative to --lr (default 20.0)",
+    )
+    parser.add_argument(
+        "--mtp-scope",
+        choices=["all", "unmatched"],
+        default="all",
+        help="Target scope for HorizonMTP: 'all' valid non-EOS targets (default) or 'unmatched' only",
+    )
+    parser.add_argument(
         "--pair-dedupe",
         choices=["none", "distinct", "canonical", "collapse"],
         default="none",
@@ -295,6 +319,15 @@ def main() -> None:
     args = parser.parse_args()
 
     use_local = args.unm_mode in ("local_ema", "local_consistency")
+    mtp_enabled = args.mtp_horizon > 0 or args.mtp_weight > 0.0
+    if mtp_enabled:
+        if args.mtp_horizon < 2 or not math.isfinite(args.mtp_weight) or args.mtp_weight <= 0.0:
+            parser.error("HorizonMTP requires both --mtp-horizon >= 2 and finite --mtp-weight > 0.")
+        if not math.isfinite(args.mtp_lr_mult) or args.mtp_lr_mult <= 0.0:
+            parser.error("--mtp-lr-mult must be positive and finite.")
+        if (args.content_loss_mode != "matched" or args.unm_mode != "none" or args.m3_weight > 0.0
+                or args.unmatched_ce_weight > 0.0 or args.prompt_swap_weight > 0.0 or args.only_prompt_swap):
+            parser.error("HorizonMTP requires standard matched loss without other auxiliary objectives.")
     if use_local and (args.unm_weight != 1.0 or args.unm_policy != "fixed" or args.unm_ema_temp != 1.0
                       or args.unm_pnce_scope != "unmatched_only" or args.content_loss_mode != "matched"
                       or args.only_prompt_swap or args.prompt_swap_weight or args.unmatched_ce_weight
@@ -505,7 +538,25 @@ def main() -> None:
             {"params": list(m3_head.parameters()), "lr": m3_head_base_lr, "base_lr": m3_head_base_lr},
         ]
         optimizer = torch.optim.AdamW(param_groups, lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+        horizon_mtp = None
+    elif mtp_enabled:
+        mtp_mod = importlib.import_module("warmup_debias.11_matched_distillation.mtp")
+        horizon_mtp = mtp_mod.HorizonMTP(model, horizon=args.mtp_horizon, scope=args.mtp_scope).to(device)
+        horizon_mtp.register_hook()
+        horizon_mtp.train()
+        mtp_base_lr = args.lr * args.mtp_lr_mult
+        param_groups = [
+            {"params": list(model.parameters()), "lr": args.lr, "base_lr": args.lr},
+            {"params": list(horizon_mtp.parameters()), "lr": mtp_base_lr, "base_lr": mtp_base_lr},
+        ]
+        optimizer = torch.optim.AdamW(param_groups, lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+        print(
+            f"[11_matched] HorizonMTP enabled: horizon={args.mtp_horizon}, weight={args.mtp_weight}, "
+            f"scope={args.mtp_scope}, aux_lr={mtp_base_lr:.2e}",
+            flush=True,
+        )
     else:
+        horizon_mtp = None
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
 
     if m3_enabled or args.unm_mode == "local_consistency":
@@ -534,6 +585,15 @@ def main() -> None:
 
     def forward_fn(mb_ids: torch.Tensor, mb_mask: torch.Tensor) -> Any:
         amp_ctx = torch.amp.autocast("cuda", dtype=torch.bfloat16) if device == "cuda" else nullcontext()
+        if horizon_mtp is not None:
+            horizon_mtp.clear_capture()
+            with amp_ctx:
+                out = model(input_ids=mb_ids, attention_mask=mb_mask, output_hidden_states=True)
+            logits = out.logits
+            penult = out.hidden_states[-2]
+            meta_args, meta_kwargs = horizon_mtp.pop_meta()
+            del out
+            return logits, None, (penult, meta_args, meta_kwargs)
         with amp_ctx:
             logits = model(input_ids=mb_ids, attention_mask=mb_mask).logits
         if lm_head_hook_handle is None:
@@ -568,6 +628,11 @@ def main() -> None:
     cum_unm_pnce_pos = 0
     cum_unm_kl_pos = 0
     cum_local_confidence = cum_local_loss = 0.0
+    cum_mtp_pos = 0
+    cum_mtp_collisions = 0
+    cum_mtp_loss = 0.0
+    win_mtp_loss = 0.0
+    win_mtp_gnorm = 0.0
     cum_unm_ent_pos = 0
     cum_eff_total_cov = 0
     cum_swap_pairs = 0
@@ -641,6 +706,8 @@ def main() -> None:
                     unm_ref_forward_fn=unm_ref_forward_fn if unm_ref_model is not None else None,
                     unm_rng=unm_rng,
                     local_u=local_u,
+                    horizon_mtp=horizon_mtp,
+                    mtp_weight=args.mtp_weight,
                     unm_balance=balance if args.unm_policy != "fixed" else None,
                     rng=pair_rng,
                     swap_rng=swap_rng,
@@ -676,7 +743,7 @@ def main() -> None:
                     schedule=args.lr_schedule,
                 )
             grad_norm = float(torch.nn.utils.clip_grad_norm_(
-                model.parameters(), args.grad_clip, error_if_nonfinite=balance is not None or use_local
+                model.parameters(), args.grad_clip, error_if_nonfinite=balance is not None or use_local or mtp_enabled
             ).item())
             clipped = int(grad_norm > args.grad_clip)
             head_grad_norm = 0.0
@@ -684,12 +751,26 @@ def main() -> None:
                 head_grad_norm = float(
                     torch.nn.utils.clip_grad_norm_(m3_head.parameters(), args.m3_head_grad_clip).item()
                 )
+            mtp_grad_norm = 0.0
+            if horizon_mtp is not None:
+                mtp_grad_norm = float(
+                    torch.nn.utils.clip_grad_norm_(
+                        horizon_mtp.parameters(), args.m3_head_grad_clip, error_if_nonfinite=True
+                    ).item()
+                )
+                cum_mtp_pos += int(stats.get("mtp_positions", 0))
+                cum_mtp_collisions += int(stats.get("mtp_collisions", 0))
+                cum_mtp_loss += float(stats.get("loss_mtp", 0.0))
+                win_mtp_loss += float(stats.get("loss_mtp", 0.0))
+                win_mtp_gnorm += mtp_grad_norm
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
             if unm_mod is not None and unm_ref_is_ema and unm_ref_model is not None:
                 unm_mod.update_ema_model(unm_ref_model, model, decay=args.unm_ema_decay)
             if local_u is not None:
                 local_u.after_step(model)
+            if horizon_mtp is not None:
+                horizon_mtp.after_step()
             global_step += 1
 
             cum_positions += stats["positions"]
@@ -751,6 +832,11 @@ def main() -> None:
                     if m3_enabled
                     else ""
                 )
+                if horizon_mtp is not None:
+                    m3_str += (
+                        f", mtp(k={args.mtp_horizon})={win_mtp_loss / win_count:.4f} "
+                        f"[pos={stats.get('mtp_positions', 0)}, aux_gn={win_mtp_gnorm / win_count:.3f}]"
+                    )
                 sw_str = (
                     f", swap={win_swloss / win_count:.4f} "
                     f"[D={win_sw_D / win_count:+.2f}, sig={win_sw_sig / win_count:.3f}]"
@@ -772,6 +858,8 @@ def main() -> None:
                 win_uloss = 0.0
                 win_m3loss = 0.0
                 win_m3_hgnorm = 0.0
+                win_mtp_loss = 0.0
+                win_mtp_gnorm = 0.0
                 win_sloss = 0.0
                 win_swloss = 0.0
                 win_sw_D = 0.0
@@ -787,6 +875,8 @@ def main() -> None:
 
     if lm_head_hook_handle is not None:
         lm_head_hook_handle.remove()
+    if horizon_mtp is not None:
+        horizon_mtp.remove_hook()
 
     elapsed = time.time() - t0
     overall_match_rate = cum_sampled / max(1, cum_positions)
@@ -829,6 +919,15 @@ def main() -> None:
                 "mean_confidence": cum_local_confidence / max(1, cum_unm_kl_pos),
                 "mean_loss": cum_local_loss / max(1, global_step),
             }} if local_u is not None else {}),
+            **({"mtp": {
+                "horizon": int(args.mtp_horizon),
+                "weight": float(args.mtp_weight),
+                "lr_mult": float(args.mtp_lr_mult),
+                "scope": str(args.mtp_scope),
+                "total_positions": cum_mtp_pos,
+                "total_collisions": cum_mtp_collisions,
+                "mean_loss": cum_mtp_loss / max(1, global_step),
+            }} if horizon_mtp is not None else {}),
             "overall_unm_pnce_positions": cum_unm_pnce_pos,
             "overall_unm_kl_positions": cum_unm_kl_pos,
             "overall_unm_ent_positions": cum_unm_ent_pos,

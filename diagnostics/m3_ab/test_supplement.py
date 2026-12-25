@@ -35,23 +35,16 @@ class SupplementTests(unittest.TestCase):
     def setUpClass(cls):
         cls.refs = controls()
 
-    def test_real_v1_dry_run_reuses_n2_jobs(self):
+    def test_real_v1_dry_run_reuses_completed_jobs(self):
         out = Path("diagnostics/results/m3_ab/v1")
         todo1, snap1 = supplement.refresh_supplement(out, self.refs, phase=1, write=False)
-        self.assertEqual(
-            [c.job(d) for c, d in todo1],
-            [
-                "A_gain_edge_n3_s42_math",
-                "A_gain_edge_n1_s42_math",
-                "A_gain_edge_n3_s42_dolly",
-                "A_gain_edge_n1_s42_dolly",
-            ],
-        )
         self.assertEqual(len(snap1["required"]), 6)
+        self.assertEqual(todo1, [])
         todo2, snap2 = supplement.refresh_supplement(out, self.refs, phase=2, write=False)
         self.assertEqual(len(snap2["required"]), 12)
-        self.assertEqual(len(todo2), 8)
-        report = supplement.render_report(snap1)
+        self.assertEqual(todo2, [])
+        report = supplement.render_report(snap2)
+        self.assertIn("| A_gain | PASS |", report)
         self.assertIn("A_gain_edge_n2_s42", report)
         self.assertIn("ΔCore3 / ΔSVAMP", report)
 
