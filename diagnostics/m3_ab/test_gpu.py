@@ -85,7 +85,7 @@ class TestWorkerGPU(unittest.TestCase):
         cmd = [sys.executable, "-B", "-c", "from diagnostics.m3_auto.gpu import gpu_ready; "
                "gpu_ready(); print('loaded')"]
         with gpu.WorkerGPU(2) as g:
-            self.assertLessEqual(g.ttl, 30)
+            self.assertEqual(90.0, g.ttl)
             for _ in range(2):
                 g.run(cmd, 16, log_path=self.path, cwd=self.root)
                 self.assertEqual(28, g.available_gb())
@@ -93,6 +93,11 @@ class TestWorkerGPU(unittest.TestCase):
             g.release()
             self.assertEqual(27, g.available_gb())
             self.assertIsNone(g._helper)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("M3_HOLD_SEC", None)
+            self.assertEqual(90.0, gpu.WorkerGPU(2).ttl)
+        with patch.dict(os.environ, M3_HOLD_SEC="45"):
+            self.assertEqual(45.0, gpu.WorkerGPU(2).ttl)
         self.assertEqual(2, self.path.read_text().count("handoff complete"))
 
     def test_competitor_started_during_imports(self):

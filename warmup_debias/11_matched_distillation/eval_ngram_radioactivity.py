@@ -275,7 +275,16 @@ def run_blackbox_dolly_generation_and_score(
         if rid not in human_ref_map and r.get("response"):
             human_ref_map[rid] = str(r["response"])
 
-    if overwrite or not gen_path.exists():
+    saved_rows: list[dict[str, Any]] | None = None
+    if not overwrite and gen_path.exists():
+        try:
+            loaded = [json.loads(line) for line in gen_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if len(loaded) == len(test_rows) and all(isinstance(x, dict) and "response" in x for x in loaded):
+                saved_rows = loaded
+        except (OSError, json.JSONDecodeError):
+            saved_rows = None
+
+    if saved_rows is None:
         os.environ["VLLM_USE_V1"] = "0"
         from transformers import AutoTokenizer
         from vllm import LLM, SamplingParams
@@ -308,7 +317,7 @@ def run_blackbox_dolly_generation_and_score(
             skip_special_tokens=True,
         )
         outputs = llm.generate(prompts, sp)
-        saved_rows: list[dict[str, Any]] = []
+        saved_rows = []
         for r, out in zip(test_rows, outputs):
             comp = out.outputs[0]
             saved_rows.append(
@@ -320,16 +329,16 @@ def run_blackbox_dolly_generation_and_score(
                 }
             )
         gen_path.parent.mkdir(parents=True, exist_ok=True)
-        with gen_path.open("w", encoding="utf-8") as f:
+        gen_tmp = gen_path.with_suffix(".jsonl.tmp")
+        with gen_tmp.open("w", encoding="utf-8") as f:
             for item in saved_rows:
                 f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        gen_tmp.replace(gen_path)
 
         del llm
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-    else:
-        saved_rows = [json.loads(line) for line in gen_path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
     # Score generations in teacher tokenizer space
     vocab_size = len(teacher_tok)
@@ -405,6 +414,9 @@ def run_open_weight_and_clean_nll(
     pad_id = int(stu_tok.pad_token_id) if stu_tok.pad_token_id is not None else eos_id
     vocab_size = len(teacher_tok)
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
+    if os.getenv("M3_GPU_HANDOFF") == "1":
+        from diagnostics.m3_auto.gpu import gpu_ready
+        gpu_ready()
     model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dtype, trust_remote_code=True).to(device)
     model.eval()
 

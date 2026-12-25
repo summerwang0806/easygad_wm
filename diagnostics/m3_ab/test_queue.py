@@ -145,6 +145,10 @@ class QueueTests(unittest.TestCase):
                 return
             from diagnostics.m3_auto.scoring import RESULTS
             stage = {"completion": "math_comp", "chat": "math_chat"}[arg("prompt-mode")] if "--prompt-mode" in cmd else "math_wm"
+            if stage == "math_wm":
+                self.assertNotIn("--overwrite", cmd)
+            else:
+                self.assertIn("--overwrite", cmd)
             stages.append(stage)
             if stage == "math_chat" and stages.count(stage) == 1:
                 raise RetryGPU("VRAM pressure")

@@ -355,14 +355,9 @@ def main() -> None:
     model_path = resolve_base_model(args.model_path)
 
     handoff = os.getenv("M3_GPU_HANDOFF") == "1"
-    # Load the CPU weights while the short handoff buffer is still held.
+    # Keep the handoff buffer held through CPU weight load, dataset tokenization,
+    # and sampler construction before moving the model onto GPU.
     model, tokenizer = load_model_and_tokenizer(model_path, args.grad_checkpointing, "cpu" if handoff else device)
-    if handoff:
-        from diagnostics.m3_auto.gpu import gpu_ready
-        gpu_ready()
-        model.to(device)
-    balance = (balance_mod.M3Balance(args.unm_policy, args.unm_weight, model.parameters())
-               if args.unm_mode == "pnce_base" and not args.prompt_swap_weight else None)
     if tokenizer.eos_token_id is None:
         raise ValueError(f"Tokenizer from {model_path} has no eos_token_id")
     eos_id = int(tokenizer.eos_token_id)
@@ -420,6 +415,13 @@ def main() -> None:
             f"prefix_balance={prefix_balance_meta}",
             flush=True,
         )
+
+    if handoff:
+        from diagnostics.m3_auto.gpu import gpu_ready
+        gpu_ready()
+        model.to(device)
+    balance = (balance_mod.M3Balance(args.unm_policy, args.unm_weight, model.parameters())
+               if args.unm_mode == "pnce_base" and not args.prompt_swap_weight else None)
 
     local_u = None
     if use_local:

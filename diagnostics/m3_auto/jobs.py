@@ -156,13 +156,15 @@ class Jobs:
                             lambda: self.validate_training(ckpt, opts), ckpt / "train_summary.json")
         # A replaced checkpoint must never inherit prior generations or lm_eval caches.
         raw = self.out / "raw" / str((ckpt / "train_summary.json").stat().st_mtime_ns)
-        common = ["--model-name", job, "--model-path", hf, "--gpu-memory-utilization", self.util, "--overwrite"]
+        common = ["--model-name", job, "--model-path", hf, "--gpu-memory-utilization", self.util]
         wm = raw / "audit" / job / "ngram_eval_record.json"
         command = [f"{MATCHED}/eval_ngram_radioactivity.py", *common, "--teacher-model", self.teacher,
                    "--train-parquet", train, "--test-parquet", test, "--clean-eval-parquet", clean,
                    "--out-dir", str(raw / "audit"), "--context-width", str(cell.n),
                    "--seeding-scheme", "concat", "--gamma", "0.5", "--delta", "3.0",
                    "--hash-key", "15485863", "--seed", "42"]
+        if wm.exists():
+            command.append("--overwrite")
         if domain == "math":
             command.append("--skip-lmeval")
 
@@ -175,7 +177,7 @@ class Jobs:
             for mode in ("completion", "chat"):
                 benchmarks = ["gsm8k", "svamp"] + (["math500"] if mode == "completion" else [])
                 report = raw / mode / job / "math_5shot_metrics.json"
-                bench_cmd = [MATH_EVAL, *common, "--data-dir", str(MATH_DATA), "--out-dir", str(raw / mode),
+                bench_cmd = [MATH_EVAL, *common, "--overwrite", "--data-dir", str(MATH_DATA), "--out-dir", str(raw / mode),
                              "--benchmarks", *benchmarks, "--prompt-mode", mode]
                 metrics.update(validated(lambda: run(bench_cmd),
                                          lambda: scoring.parse_math_benchmark(report, mode, job, hf), report))

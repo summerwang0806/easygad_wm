@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
@@ -27,7 +28,7 @@ class WorkerGPU(legacy.GpuGuard):
         if not 0 <= handoff_gb <= 24:
             raise ValueError("handoff_gb must be in [0, 24]")
         self.hold = handoff_gb
-        self.ttl = min(30.0, self.ttl)
+        self.ttl = min(90.0, self.ttl if "M3_HOLD_SEC" in os.environ else 90.0)
         self.total_gb = legacy._memory(self.gpu)[1]
         self._required = 0.0
         self._stack = ExitStack()
