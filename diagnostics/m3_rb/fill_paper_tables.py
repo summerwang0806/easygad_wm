@@ -42,6 +42,7 @@ if str(ROOT) not in sys.path:
 
 from diagnostics.m3_auto.report import atomic
 from diagnostics.m3_auto.search import lock
+from diagnostics.m3_rb.audit_dolly_stopping import audit_file, pct
 
 OUT_ROOT = ROOT / "diagnostics/results/m3_rb/paper_tables"
 EVAL_SUITE_OUT = OUT_ROOT / "eval_suite"
@@ -150,25 +151,8 @@ def _dolly_jsonl_complete(path: Path) -> bool:
 
 
 def _compute_eos_end_pct(path: Path) -> float | None:
-    if not _dolly_jsonl_complete(path):
-        return None
-    total = 0
-    eos_ok = 0
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        total += 1
-        fr = row.get("finish_reason")
-        if fr is not None:
-            if fr == "stop":
-                eos_ok += 1
-        else:
-            # Fallback matching diag_stratified_nll.py if finish_reason omitted
-            n_tok = row.get("num_generated_tokens") or row.get("response_tokens")
-            if isinstance(n_tok, int) and n_tok < 1536:
-                eos_ok += 1
-    return round(100.0 * eos_ok / total, 2) if total else None
+    """For callers reading the original scalar metric, require token evidence."""
+    return audit_file(path)["eos_end_pct"]
 
 
 def find_eval_suite_result(name: str) -> dict[str, Any] | None:
@@ -378,7 +362,7 @@ def build_command(kind: str, name: str, args: argparse.Namespace) -> list[str]:
         ]
     if kind == "mt_bench_judge":
         return [
-            sys.executable, str(MT_BENCH_SCRIPT),
+            sys.executable, str(Path(__file__).resolve().parent / "run_mt_bench_greedy.py"),
             "--judge-only",
             "--model-path", str(spec.ckpt),
             "--result-name", name,
@@ -411,14 +395,15 @@ def collect_summary() -> dict[str, Any]:
         sq = find_squad_result(m)
         mt = find_mt_bench_score(m)
         wr = find_win_rate_result(m)
-        eos_pct = _compute_eos_end_pct(dolly_jsonl_path(m.name))
+        stopping = audit_file(dolly_jsonl_path(m.name))
         rows[m.name] = {
             "method": m.method,
             "n": m.n,
             "ckpt": m.ckpt_rel,
             "job_metrics": jm,
             "eval_suite": ev,
-            "eos_end_pct": eos_pct,
+            "eos_end_pct": stopping["eos_end_pct"],
+            "dolly_stopping": stopping,
             "squad": sq,
             "mt_bench": mt,
             "win_rate": wr,
@@ -470,20 +455,27 @@ def render_summary_md(snap: dict[str, Any]) -> str:
 
     lines += [
         "",
-        "## 2. Table 14 / 20 (`n=1` Dolly-500 Text Quality & LLM-Judge)",
+        "## 2. Table 14 (`n=1` Dolly-500 Text Quality & LLM-Judge)",
         "",
-        "| Model | ROUGE 14B | ROUGE Hum | SeqRep3 Mean | SevRep % | EOS End % | Llama3 PPL | Full / Q1 NLL | Win vs. Clean |",
-        "|---|---:|---:|---:|---:|---:|---:|---|---:|",
+        "Below cap compares re-tokenized answer length with the recorded generation limit. "
+        "Stop counts `finish_reason=stop`. EOS end additionally requires a final EOS token. "
+        "N/A indicates incomplete evidence for the 500 responses.",
+        "",
+        "| Model | ROUGE 14B | ROUGE Hum | SeqRep3 Mean | SevRep % | Below cap % | Stop % | EOS end % | Llama3 PPL | Full / Q1 NLL | Win vs. Clean |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|",
     ]
     for name in N1_NAMES:
         r = snap["models"][name]
         jm = r["job_metrics"]
+        # Old snapshots may have an unverified 0.0 in the legacy scalar.
+        stopping = r.get("dolly_stopping") or {}
         dq = (r["eval_suite"] or {}).get("dolly_quality") or {}
         wr = r["win_rate"] or {}
         lines.append(
             f"| `{name}` | {_fmt(dq.get('rouge_l_14b_clean'), '.3f')} | {_fmt(dq.get('rouge_l_human'), '.3f')} "
             f"| {_fmt(dq.get('seq_rep_3'), '.3f')} "
-            f"| {_fmt(dq.get('severe_rep_pct'), '.2f', '%')} | {_fmt(r.get('eos_end_pct'), '.1f', '%')} "
+            f"| {_fmt(dq.get('severe_rep_pct'), '.2f', '%')} | {pct(stopping.get('below_cap_pct'))} "
+            f"| {pct(stopping.get('stop_pct'))} | {pct(stopping.get('eos_end_pct'))} "
             f"| {_fmt(dq.get('ppl_llama3_8b'))} "
             f"| {_fmt(jm.get('clean_nll'), '.4f')} / {_fmt(jm.get('q1_nll'), '.4f')} "
             f"| {_fmt(wr.get('win_rate_pct'), '.2f', '%')} |"
