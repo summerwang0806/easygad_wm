@@ -1,6 +1,6 @@
 {
   "model_name": "A_gain_n1_s42_dolly",
-  "model_path": "/shared/wwx/EasyGAD/checkpoints/m3_ab/v1/A_gain_n1_s42_dolly/hf_model",
+  "model_path": "checkpoints/m3_ab/v1/A_gain_n1_s42_dolly/hf_model",
   "label": "A_gain_n1_s42_dolly",
   "group": "paper_tables_A_gain",
   "seed": 42,
@@ -20,7 +20,7 @@
     "lmeval_batch_size": "16",
     "lmeval_seed": 42
   },
-  "updated_at_utc": "2026-12-25T18:32:09.378879+00:00",
+  "updated_at_utc": "2026-12-26T07:44:09.441866+00:00",
   "wm_basin": {
     "tpr_10pct": 12.0,
     "tpr_5pct": 1.0,
@@ -121,5 +121,39 @@
     "worst_all_incl_wmz_neg_log10_p": 1.6592,
     "worst_all_incl_wmz_detector": "OW-train"
   },
-  "elapsed_sec": 4252.45
+  "elapsed_sec": 460.09,
+  "displacement": {
+    "ref_origin": "wd_d3f_01_vanilla",
+    "ref_origin_path": "/shared/wwx/EasyGAD/checkpoints/warmup_debias_delta3_fp32/01_vanilla_sft_ctrl/hf_model",
+    "task_ctrl": "clean_warmup_control",
+    "task_ctrl_path": "/app/wwx/EasyGAD/checkpoints/gad_05b_cleanwarmup_cleangad_control/warmup/global_step_1813/actor/huggingface",
+    "base_model_path": "/shared/public_models/Qwen2.5-0.5B",
+    "axes_norm_wm": 1.0904669420072184,
+    "axes_norm_task": 1.0309317568686893,
+    "axes_ortho_dot": 5.482148519178975e-09,
+    "total_l2": 1.368985532186484,
+    "along_wm": -0.9902768657996733,
+    "along_over_total_pct": 72.33654721084206,
+    "escape_ratio_pct": 90.81218583085834,
+    "along_task": -0.32375377779185843,
+    "orthogonal_l2": 0.8880634030086967
+  },
+  "basin_geometry": {
+    "axis_mode": "own_residual(norm=0.8937)",
+    "ref_origin": "wd_d3f_01_vanilla",
+    "task_ctrl": "clean_warmup_control",
+    "radius_2d_L2": 8.422735,
+    "radius_1d_L2": 11.230313,
+    "grid_n": 29,
+    "slice_n": 81,
+    "center_neg_log10_p": 0.6806866613377703,
+    "center_z": 0.8112901373133234,
+    "max_2d_neg_log10_p": 14.79089069366455,
+    "wm_width_p05": 0.0,
+    "task_width_p05": 0.0,
+    "wm_width_clamped": false,
+    "task_width_clamped": false,
+    "cache_path": "wm_basin_work/basin_grids_diag_r842/diag_delta3__A_gain_n1_s42_dolly.npz",
+    "plot_path": "diagnostics/results/m3_rb/paper_tables/eval_suite/A_gain_n1_s42_dolly/basin_A_gain_n1_s42_dolly.png"
+  }
 }
