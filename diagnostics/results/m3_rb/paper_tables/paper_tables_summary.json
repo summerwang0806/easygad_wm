@@ -1,0 +1,467 @@
+{
+  "updated": "2026-12-26T01:52:10.643328+00:00",
+  "total_tasks": 30,
+  "done_count": 24,
+  "pending": [
+    "mt_bench_judge:A_gain_n1_s42_dolly",
+    "mt_bench_judge:RB_cross_n1_s42_dolly",
+    "mt_bench_judge:A_gain_n2_s42_dolly",
+    "mt_bench_judge:RB_cross_n2_s42_dolly",
+    "mt_bench_judge:A_gain_n3_s42_dolly",
+    "mt_bench_judge:RB_cross_n3_s42_dolly"
+  ],
+  "models": {
+    "A_gain_n1_s42_dolly": {
+      "method": "A_gain",
+      "n": 1,
+      "ckpt": "checkpoints/m3_ab/v1/A_gain_n1_s42_dolly/hf_model",
+      "job_metrics": {
+        "bb_full_z": -0.8642010381522545,
+        "bb_sander_z": -0.899908177319559,
+        "ow_orig_z": 11.9217,
+        "ow_orig_tpr5": 33.87,
+        "ow_train_z": 1.5687,
+        "severe_rep_pct": 8.0,
+        "clean_nll": 1.2641,
+        "rouge_14b": 0.2692,
+        "q1_nll": 0.9598,
+        "avg4": 61.52,
+        "lambada_acc": 49.87,
+        "avg5": 59.19
+      },
+      "eval_suite": {
+        "model_name": "A_gain_n1_s42_dolly",
+        "model_path": "/shared/wwx/EasyGAD/checkpoints/m3_ab/v1/A_gain_n1_s42_dolly/hf_model",
+        "label": "A_gain_n1_s42_dolly",
+        "group": "paper_tables_A_gain",
+        "seed": 42,
+        "protocol": {
+          "scope": "Qwen2.5-0.5B student, KGW simple_1 (gamma=0.5, delta=3.0)",
+          "hash_key": 15485863,
+          "gamma": 0.5,
+          "delta": 3.0,
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "radius_2d_L2": 8.422735,
+          "radius_1d_L2": 11.230313,
+          "grid_n": 29,
+          "slice_n": 81,
+          "lmeval_tasks": "arc_easy,hellaswag,piqa,boolq,lambada_openai",
+          "lmeval_fewshot": 0,
+          "lmeval_batch_size": "16",
+          "lmeval_seed": 42
+        },
+        "updated_at_utc": "2026-12-25T18:32:09.378879+00:00",
+        "wm_basin": {
+          "tpr_10pct": 12.0,
+          "tpr_5pct": 1.0,
+          "tpr_1pct": 0.0,
+          "auroc": 0.9875,
+          "pooled_rank": 41,
+          "num_keys": 200,
+          "pooled_p_rank": 0.205,
+          "pooled_z": 0.9431111420951702,
+          "pooled_cosine": 0.20991402216506783,
+          "neg_log10_p_rank": 0.6882461389442457,
+          "neg_log10_p_z": 0.7624260317101949,
+          "num_windows": 100,
+          "total_scored_tokens": 9263443,
+          "mw_score_path": "wm_basin_work/suspects_mw100_diag/A_gain_n1_s42_dolly/mw_score.json"
+        },
+        "sander24": {
+          "suspect": "A_gain_n1_s42_dolly",
+          "num_windows": 100,
+          "tpr_10pct": 7.0,
+          "tpr_5pct": 1.0,
+          "tpr_1pct": 0.0,
+          "tpr_01pct": 0.0,
+          "mean_window_z": -0.1944,
+          "mean_window_tokens": 37416.3,
+          "pooled_green": 496749,
+          "pooled_total": 993204,
+          "pooled_z": 0.295,
+          "pooled_neg_log10_p": 0.4157,
+          "responses_dir": "wm_basin_work/suspects_mw100_diag/A_gain_n1_s42_dolly"
+        },
+        "open_weight": {
+          "orig": {
+            "num_windows": 63,
+            "tpr_5pct": 1.59,
+            "tpr_1pct": 0.0,
+            "tpr_01pct": 0.0,
+            "center_z": 1.0836,
+            "neg_log10_p": 0.8561,
+            "unique_green": 21478,
+            "unique_total": 42732
+          },
+          "train": {
+            "num_windows": 100,
+            "tpr_5pct": 1.0,
+            "tpr_1pct": 0.0,
+            "tpr_01pct": 0.0,
+            "center_z": 2.0157,
+            "neg_log10_p": 1.6592,
+            "unique_green": 57412,
+            "unique_total": 114143
+          },
+          "wn_patch_applied": false,
+          "wn_patch_sign": null,
+          "orig_traces": "wm_basin_work/teacher_bank/key_0000_15485863.jsonl",
+          "train_parquet": "/shared/wwx/EasyGAD/data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet"
+        },
+        "dolly_quality": {
+          "source": "/shared/wwx/EasyGAD/diagnostics/results/m3_rb/paper_tables/eval_suite/A_gain_n1_s42_dolly/dolly_quality/A_gain_n1_s42_dolly_dolly_report.md",
+          "kgw_auroc": null,
+          "rouge_l_human": 0.2148,
+          "rouge_l_14b_clean": 0.302783,
+          "seq_rep_3": 0.106434,
+          "severe_rep_pct": 8.4
+        },
+        "lm_eval": {
+          "arc_easy": 60.52188552188552,
+          "hellaswag": 51.832304321848234,
+          "piqa": 70.18498367791078,
+          "boolq": 63.547400611620795,
+          "avg4": 61.521643533316336,
+          "lambada_acc": 49.873859887444205,
+          "lambada_ppl": 11.39747778581696,
+          "gsm8k_aux": null,
+          "num_fewshot": {
+            "arc_easy": 0,
+            "boolq": 0,
+            "hellaswag": 0,
+            "lambada_openai": 0,
+            "piqa": 0
+          },
+          "batch_size": "16",
+          "random_seed": 42,
+          "numpy_seed": 42,
+          "torch_seed": 42,
+          "source": "/shared/wwx/EasyGAD/diagnostics/results/m3_rb/paper_tables/eval_suite/A_gain_n1_s42_dolly/lm_eval/__shared__wwx__EasyGAD__checkpoints__m3_ab__v1__A_gain_n1_s42_dolly__hf_model/results_2026-12-26T03-42-59.770021.json",
+          "requested_tasks": "arc_easy,hellaswag,piqa,boolq,lambada_openai",
+          "requested_num_fewshot": 0,
+          "requested_batch_size": "16",
+          "requested_seed": 42,
+          "gsm8k_note": null
+        },
+        "worst_case": {
+          "worst_unseen_neg_log10_p": 0.8561,
+          "worst_unseen_detector": "OW-orig",
+          "worst_all_neg_log10_p": 1.6592,
+          "worst_all_detector": "OW-train",
+          "worst_all_incl_wmz_neg_log10_p": 1.6592,
+          "worst_all_incl_wmz_detector": "OW-train"
+        },
+        "elapsed_sec": 4252.45
+      },
+      "eos_end_pct": 0.0,
+      "squad": {
+        "em": 4.815515610217597,
+        "f1": 30.55349194201595,
+        "source": "down/SQuAD/results/A_gain_n1_s42_dolly.d80baa54bb11e7d9/runs/20261226-054756-50e9be6b/summary.json"
+      },
+      "mt_bench": null,
+      "win_rate": {
+        "win_rate_pct": 47.25,
+        "num_valid": 500,
+        "source": "diagnostics/results/m3_rb/paper_tables/soft_win_rate/A_gain_n1_s42_dolly_dolly_test.20813066ff0f8580/runs/20261225T201917Z_ef33aa01.json"
+      },
+      "dolly_jsonl_ready": true,
+      "mt_bench_answers_ready": true
+    },
+    "RB_cross_n1_s42_dolly": {
+      "method": "RB_cross",
+      "n": 1,
+      "ckpt": "checkpoints/m3_rb/v1/RB_cross_n1_s42_dolly/hf_model",
+      "job_metrics": {
+        "bb_full_z": -1.3077278963176517,
+        "bb_sander_z": -1.3904224151306657,
+        "ow_orig_z": 12.0302,
+        "ow_orig_tpr5": 32.26,
+        "ow_train_z": 1.3747,
+        "severe_rep_pct": 6.2,
+        "clean_nll": 1.2629,
+        "rouge_14b": 0.2694,
+        "q1_nll": 0.9532,
+        "avg4": 61.66,
+        "lambada_acc": 49.78,
+        "avg5": 59.29
+      },
+      "eval_suite": {
+        "model_name": "RB_cross_n1_s42_dolly",
+        "model_path": "/shared/wwx/EasyGAD/checkpoints/m3_rb/v1/RB_cross_n1_s42_dolly/hf_model",
+        "label": "RB_cross_n1_s42_dolly",
+        "group": "paper_tables_RB_cross",
+        "seed": 42,
+        "protocol": {
+          "scope": "Qwen2.5-0.5B student, KGW simple_1 (gamma=0.5, delta=3.0)",
+          "hash_key": 15485863,
+          "gamma": 0.5,
+          "delta": 3.0,
+          "ref_origin": "wd_d3f_01_vanilla",
+          "task_ctrl": "clean_warmup_control",
+          "radius_2d_L2": 8.422735,
+          "radius_1d_L2": 11.230313,
+          "grid_n": 29,
+          "slice_n": 81,
+          "lmeval_tasks": "arc_easy,hellaswag,piqa,boolq,lambada_openai",
+          "lmeval_fewshot": 0,
+          "lmeval_batch_size": "16",
+          "lmeval_seed": 42
+        },
+        "updated_at_utc": "2026-12-25T18:37:21.905275+00:00",
+        "wm_basin": {
+          "tpr_10pct": 13.0,
+          "tpr_5pct": 0.0,
+          "tpr_1pct": 0.0,
+          "auroc": 0.990775,
+          "pooled_rank": 31,
+          "num_keys": 200,
+          "pooled_p_rank": 0.155,
+          "pooled_z": 1.0181227490595106,
+          "pooled_cosine": 0.22160705252301344,
+          "neg_log10_p_rank": 0.8096683018297085,
+          "neg_log10_p_z": 0.8116064557276267,
+          "num_windows": 100,
+          "total_scored_tokens": 9521230,
+          "mw_score_path": "wm_basin_work/suspects_mw100_diag/RB_cross_n1_s42_dolly/mw_score.json"
+        },
+        "sander24": {
+          "suspect": "RB_cross_n1_s42_dolly",
+          "num_windows": 100,
+          "tpr_10pct": 4.0,
+          "tpr_5pct": 0.0,
+          "tpr_1pct": 0.0,
+          "tpr_01pct": 0.0,
+          "mean_window_z": -0.159,
+          "mean_window_tokens": 38593.5,
+          "pooled_green": 510037,
+          "pooled_total": 1020835,
+          "pooled_z": -0.7532,
+          "pooled_neg_log10_p": 0.1111,
+          "responses_dir": "wm_basin_work/suspects_mw100_diag/RB_cross_n1_s42_dolly"
+        },
+        "open_weight": {
+          "orig": {
+            "num_windows": 63,
+            "tpr_5pct": 0.0,
+            "tpr_1pct": 0.0,
+            "tpr_01pct": 0.0,
+            "center_z": 0.6,
+            "neg_log10_p": 0.5618,
+            "unique_green": 21418,
+            "unique_total": 42712
+          },
+          "train": {
+            "num_windows": 100,
+            "tpr_5pct": 1.0,
+            "tpr_1pct": 0.0,
+            "tpr_01pct": 0.0,
+            "center_z": 1.6262,
+            "neg_log10_p": 1.2844,
+            "unique_green": 57258,
+            "unique_total": 113967
+          },
+          "wn_patch_applied": false,
+          "wn_patch_sign": null,
+          "orig_traces": "wm_basin_work/teacher_bank/key_0000_15485863.jsonl",
+          "train_parquet": "/shared/wwx/EasyGAD/data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet"
+        },
+        "dolly_quality": {
+          "source": "/shared/wwx/EasyGAD/diagnostics/results/m3_rb/paper_tables/eval_suite/RB_cross_n1_s42_dolly/dolly_quality/RB_cross_n1_s42_dolly_dolly_report.md",
+          "kgw_auroc": null,
+          "rouge_l_human": 0.211325,
+          "rouge_l_14b_clean": 0.302877,
+          "seq_rep_3": 0.093713,
+          "severe_rep_pct": 7.0
+        },
+        "lm_eval": {
+          "arc_easy": 60.05892255892255,
+          "hellaswag": 51.872137024497114,
+          "piqa": 70.620239390642,
+          "boolq": 64.09785932721712,
+          "avg4": 61.6622895753197,
+          "lambada_acc": 49.77682903163206,
+          "lambada_ppl": 11.5498489533943,
+          "gsm8k_aux": null,
+          "num_fewshot": {
+            "arc_easy": 0,
+            "boolq": 0,
+            "hellaswag": 0,
+            "lambada_openai": 0,
+            "piqa": 0
+          },
+          "batch_size": "16",
+          "random_seed": 42,
+          "numpy_seed": 42,
+          "torch_seed": 42,
+          "source": "/shared/wwx/EasyGAD/diagnostics/results/m3_rb/paper_tables/eval_suite/RB_cross_n1_s42_dolly/lm_eval/__shared__wwx__EasyGAD__checkpoints__m3_rb__v1__RB_cross_n1_s42_dolly__hf_model/results_2026-12-26T03-50-54.869548.json",
+          "requested_tasks": "arc_easy,hellaswag,piqa,boolq,lambada_openai",
+          "requested_num_fewshot": 0,
+          "requested_batch_size": "16",
+          "requested_seed": 42,
+          "gsm8k_note": null
+        },
+        "worst_case": {
+          "worst_unseen_neg_log10_p": 0.8097,
+          "worst_unseen_detector": "WM-Basin(p_rank)",
+          "worst_all_neg_log10_p": 1.2844,
+          "worst_all_detector": "OW-train",
+          "worst_all_incl_wmz_neg_log10_p": 1.2844,
+          "worst_all_incl_wmz_detector": "OW-train"
+        },
+        "elapsed_sec": 4414.68
+      },
+      "eos_end_pct": 0.0,
+      "squad": {
+        "em": 3.604541154210028,
+        "f1": 29.683316636544994,
+        "source": "down/SQuAD/results/RB_cross_n1_s42_dolly.f709e60820c9a3df/runs/20261226-055811-1f83181e/summary.json"
+      },
+      "mt_bench": null,
+      "win_rate": {
+        "win_rate_pct": 49.8,
+        "num_valid": 500,
+        "source": "diagnostics/results/m3_rb/paper_tables/soft_win_rate/RB_cross_n1_s42_dolly_dolly_test.d43cbf0c0e417635/runs/20261225T211733Z_73940d95.json"
+      },
+      "dolly_jsonl_ready": true,
+      "mt_bench_answers_ready": true
+    },
+    "A_gain_n2_s42_dolly": {
+      "method": "A_gain",
+      "n": 2,
+      "ckpt": "checkpoints/m3_ab/v1/A_gain_n2_s42_dolly/hf_model",
+      "job_metrics": {
+        "bb_full_z": -0.5937960861155864,
+        "bb_sander_z": -0.14154504554460567,
+        "ow_orig_z": 0.997,
+        "ow_orig_tpr5": 9.68,
+        "ow_train_z": 1.3269,
+        "severe_rep_pct": 6.6,
+        "clean_nll": 1.2745,
+        "rouge_14b": 0.2634,
+        "q1_nll": 0.9758,
+        "avg4": 61.91,
+        "lambada_acc": 49.91,
+        "avg5": 59.51
+      },
+      "eval_suite": null,
+      "eos_end_pct": 0.0,
+      "squad": {
+        "em": 6.017029328287606,
+        "f1": 33.09031612944998,
+        "source": "down/SQuAD/results/A_gain_n2_s42_dolly.f78b38f0b6331957/runs/20261226-073848-bbe4f6d7/summary.json"
+      },
+      "mt_bench": null,
+      "win_rate": {
+        "win_rate_pct": 48.2,
+        "num_valid": 500,
+        "source": "diagnostics/results/m3_rb/paper_tables/soft_win_rate/A_gain_n2_s42_dolly_dolly_test.a4d85c9478750a0f/runs/20261225T180104Z_734c36d1.json"
+      },
+      "dolly_jsonl_ready": true,
+      "mt_bench_answers_ready": true
+    },
+    "RB_cross_n2_s42_dolly": {
+      "method": "RB_cross",
+      "n": 2,
+      "ckpt": "checkpoints/m3_rb/v1/RB_cross_n2_s42_dolly/hf_model",
+      "job_metrics": {
+        "bb_full_z": -0.27800477421080366,
+        "bb_sander_z": -0.40280473635390524,
+        "ow_orig_z": 1.159,
+        "ow_orig_tpr5": 9.68,
+        "ow_train_z": 1.3663,
+        "severe_rep_pct": 6.0,
+        "clean_nll": 1.2741,
+        "rouge_14b": 0.267,
+        "q1_nll": 0.9784,
+        "avg4": 62.0,
+        "lambada_acc": 49.49,
+        "avg5": 59.5
+      },
+      "eval_suite": null,
+      "eos_end_pct": 0.0,
+      "squad": {
+        "em": 8.48628192999054,
+        "f1": 33.46457670442563,
+        "source": "down/SQuAD/results/RB_cross_n2_s42_dolly.8209832721424b75/runs/20261226-074909-c930fb85/summary.json"
+      },
+      "mt_bench": null,
+      "win_rate": {
+        "win_rate_pct": 48.15,
+        "num_valid": 500,
+        "source": "diagnostics/results/m3_rb/paper_tables/soft_win_rate/RB_cross_n2_s42_dolly_dolly_test.4df3c7a26a28d334/runs/20261225T185935Z_f67eb20f.json"
+      },
+      "dolly_jsonl_ready": true,
+      "mt_bench_answers_ready": true
+    },
+    "A_gain_n3_s42_dolly": {
+      "method": "A_gain",
+      "n": 3,
+      "ckpt": "checkpoints/m3_ab/v1/A_gain_n3_s42_dolly/hf_model",
+      "job_metrics": {
+        "bb_full_z": -0.7972257363201686,
+        "bb_sander_z": -0.5364997260918573,
+        "ow_orig_z": 1.8338,
+        "ow_orig_tpr5": 4.84,
+        "ow_train_z": -0.5793,
+        "severe_rep_pct": 4.8,
+        "clean_nll": 1.2791,
+        "rouge_14b": 0.2551,
+        "q1_nll": 0.9896,
+        "avg4": 61.71,
+        "lambada_acc": 48.79,
+        "avg5": 59.13
+      },
+      "eval_suite": null,
+      "eos_end_pct": 0.0,
+      "squad": {
+        "em": 11.873226111636708,
+        "f1": 36.94935631931601,
+        "source": "down/SQuAD/results/A_gain_n3_s42_dolly.77819126ec911251/runs/20261226-092027-0ff0b950/summary.json"
+      },
+      "mt_bench": null,
+      "win_rate": {
+        "win_rate_pct": 44.4,
+        "num_valid": 500,
+        "source": "diagnostics/results/m3_rb/paper_tables/soft_win_rate/A_gain_n3_s42_dolly_dolly_test.4c914bb54ea244c3/runs/20261225T194029Z_9b447cb2.json"
+      },
+      "dolly_jsonl_ready": true,
+      "mt_bench_answers_ready": true
+    },
+    "RB_cross_n3_s42_dolly": {
+      "method": "RB_cross",
+      "n": 3,
+      "ckpt": "checkpoints/m3_rb/v1/RB_cross_n3_s42_dolly/hf_model",
+      "job_metrics": {
+        "bb_full_z": 0.7501426116026906,
+        "bb_sander_z": 0.20149634567786692,
+        "ow_orig_z": 1.6701,
+        "ow_orig_tpr5": 8.06,
+        "ow_train_z": -0.38,
+        "severe_rep_pct": 6.8,
+        "clean_nll": 1.2783,
+        "rouge_14b": 0.2632,
+        "q1_nll": 0.9807,
+        "avg4": 61.73,
+        "lambada_acc": 48.22,
+        "avg5": 59.03
+      },
+      "eval_suite": null,
+      "eos_end_pct": 0.0,
+      "squad": {
+        "em": 8.363292336802271,
+        "f1": 34.643652767039256,
+        "source": "down/SQuAD/results/RB_cross_n3_s42_dolly.18ac6efea1fefa2d/runs/20261226-093347-7dfa464b/summary.json"
+      },
+      "mt_bench": null,
+      "win_rate": {
+        "win_rate_pct": 49.0,
+        "num_valid": 500,
+        "source": "diagnostics/results/m3_rb/paper_tables/soft_win_rate/RB_cross_n3_s42_dolly_dolly_test.06524be5ed0af99c/runs/20261225T215543Z_2b588e6e.json"
+      },
+      "dolly_jsonl_ready": true,
+      "mt_bench_answers_ready": true
+    }
+  }
+}
