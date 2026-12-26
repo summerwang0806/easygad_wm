@@ -47,10 +47,29 @@ EXTRA_BUILTIN_MODELS: dict[str, dict[str, str]] = {
     "wd_11_matched_b8_k1_pool128_s42": {
         "path": "checkpoints/warmup_debias_matched/wd_11_matched_b8_k1_pool128_s42/hf_model",
         "group": "warmup_debias",
-        "label": "Matched + Pool128 (M1+M2)",
+        "label": "Ours (Matched + M2, B8)",
+        "short_tag": r"$\theta_{\mathrm{m}}$",
+    },
+    "wd_11_matched_b16_k4_pool256_lr1.5e-6_s42": {
+        "path": "checkpoints/warmup_debias_matched/wd_11_matched_b16_k4_pool256_lr1.5e-6_s42/hf_model",
+        "group": "warmup_debias",
+        "label": "Ours",
+        "short_tag": r"$\theta_{\mathrm{m}}$",
+    },
+    "A_gain_n1_s42_dolly": {
+        "path": "checkpoints/m3_ab/v1/A_gain_n1_s42_dolly/hf_model",
+        "group": "warmup_debias",
+        "label": "Ours (M1+M2)",
         "short_tag": r"$\theta_{\mathrm{M1+M2}}$",
     },
+    "RB_cross_n1_s42_dolly": {
+        "path": "checkpoints/m3_rb/v1/RB_cross_n1_s42_dolly/hf_model",
+        "group": "warmup_debias",
+        "label": "Ours (M1+M2+M3)",
+        "short_tag": r"$\theta_{\mathrm{ours}}$",
+    },
     "wd_d3f_01_vanilla": {
+        "label": "Watermark-SFT",
         "short_tag": r"$\theta_{\mathrm{wm}}$",
     },
     "kgw_delta3_warmup": {
@@ -63,6 +82,7 @@ EXTRA_BUILTIN_MODELS: dict[str, dict[str, str]] = {
         "short_tag": r"$\theta_{\mathrm{conf}}$",
     },
     "clean_warmup_control": {
+        "label": "Clean-SFT",
         "short_tag": r"$\theta_{\mathrm{clean}}$",
     },
     "clean_gad_control": {
