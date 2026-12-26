@@ -87,6 +87,11 @@ if [ -n "${MODELS:-}" ]; then
   MODELS_ARR=(${MODELS})
   EXTRA_ARGS+=(--models "${MODELS_ARR[@]}")
 fi
+if [ -n "${KEEP_CKPT_MODELS:-}" ]; then
+  # shellcheck disable=SC2206
+  KEEP_CKPT_MODELS_ARR=(${KEEP_CKPT_MODELS})
+  EXTRA_ARGS+=(--keep-ckpt-models "${KEEP_CKPT_MODELS_ARR[@]}")
+fi
 
 python wm_basin/multi_model_suite/run_multi_model_audit.py \
   --methods "${METHODS_ARR[@]}" \

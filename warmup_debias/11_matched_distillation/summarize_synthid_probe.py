@@ -42,8 +42,9 @@ def main() -> None:
         ("Clean SFT (Neg Ctrl)", f"clean_ctrl_on_synthid_s{args.seed}"),
         ("Vanilla SFT (SynthID)", f"synthid_vanilla_b8_s{args.seed}"),
         ("Matched p=1 (M1, B8, P0)", f"synthid_matched_p1_b8_p0_s{args.seed}"),
-        ("Matched p=1 + M2 (B16, P256, K4)", f"synthid_matched_p1_b16_p256_k4_s{args.seed}"),
-        ("Matched p=3 [Universal] (B16, P2048)", f"synthid_matched_p3_b16_p2048_s{args.seed}"),
+        ("Matched p=1 + M2 (Gain, B16, P256, K4)", f"synthid_matched_gain_p1_s{args.seed}"),
+        ("Matched p=1 + M2 + M3 (RB-Graph, B16, P256, K4)", f"synthid_matched_rb_p1_s{args.seed}"),
+        ("Matched p=3 + M2 + M3 [Universal] (RB-Graph, B16, P2048)", f"synthid_matched_rb_p3_s{args.seed}"),
     ]
 
     rows: list[dict[str, Any]] = []

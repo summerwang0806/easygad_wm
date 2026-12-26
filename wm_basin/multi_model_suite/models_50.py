@@ -224,6 +224,22 @@ METHOD_REGISTRY: dict[str, dict[str, Any]] = {
         "extra_args": ["--stop-weight", "1.0", "--num-partners", "4", "--match-pool-size", "256"],
         "reuse_05b_s42": "checkpoints/warmup_debias_matched/wd_11_matched_b16_k4_pool256_s42/hf_model",
     },
+    "matched_rb": {
+        "label": "Ours-Matched + M2 + M3 (RB-Graph, B=16, P=256, K=4)",
+        "is_negative": False,
+        "batch_size_override": 16,
+        "lr_override": 1.5e-6,
+        "trainer": "warmup_debias/11_matched_distillation/train.py",
+        "train_file": "data/dolly15k_qwen2_5_14b_kgw_gamma0.5_delta3_newtrain.parquet",
+        "extra_args": [
+            "--stop-weight", "1.0",
+            "--num-partners", "4",
+            "--match-pool-size", "256",
+            "--match-pool-policy", "gain",
+            "--pair-dedupe", "rb_cross",
+        ],
+        "reuse_05b_s42": "checkpoints/m3_rb/v1/RB_cross_n1_s42_dolly/hf_model",
+    },
     "randctrl": {
         "label": "Ablation: Matched-RandCtrl",
         "is_negative": False,

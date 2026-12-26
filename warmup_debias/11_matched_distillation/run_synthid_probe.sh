@@ -54,7 +54,7 @@ SEEDING_SCHEME="${SEEDING_SCHEME:-concat}"
 HASH_KEY="${HASH_KEY:-15485863}"
 SEED="${SEED:-42}"
 MICRO_BS="${MICRO_BS:-4}"
-GEN_GPU_UTIL="${GEN_GPU_UTIL:-0.80}"
+GEN_GPU_UTIL="${GEN_GPU_UTIL:-0.75}"
 EVAL_GPU_UTIL="${EVAL_GPU_UTIL:-0.35}"
 GEN_BATCH_SIZE="${GEN_BATCH_SIZE:-16}"
 GEN_NUM_GPUS="${GEN_NUM_GPUS:-1}"
@@ -146,13 +146,15 @@ train_matched_synthid() {
   local POOL="$4"
   local NUM_PARTNERS="$5"
   local LR="$6"
+  shift 6
+  local EXTRA_TRAIN=("$@")
   local RUN_DIR="${CKPT_ROOT}/${MODEL_NAME}"
   local HF_DIR="${RUN_DIR}/hf_model"
 
   if [ -f "${HF_DIR}/config.json" ] && [ "${OVERWRITE_TRAIN}" != "1" ]; then
     echo "--- [TRAIN SKIP] ${MODEL_NAME} ---"
   else
-    echo "--- [TRAIN MATCHED SynthID p=${PREFIX_LEN} B=${BSZ} P=${POOL} K=${NUM_PARTNERS}] ${MODEL_NAME} ---"
+    echo "--- [TRAIN MATCHED SynthID p=${PREFIX_LEN} B=${BSZ} P=${POOL} K=${NUM_PARTNERS} extra=${EXTRA_TRAIN[*]:-none}] ${MODEL_NAME} ---"
     python warmup_debias/11_matched_distillation/train.py \
       --model-path "${STUDENT_MODEL}" \
       --train-file "${OUT_TRAIN}" \
@@ -169,7 +171,8 @@ train_matched_synthid() {
       --match-pool-size "${POOL}" \
       --prefix-len "${PREFIX_LEN}" \
       --stop-weight 1.0 \
-      --seed "${SEED}"
+      --seed "${SEED}" \
+      "${EXTRA_TRAIN[@]}"
   fi
   [ -f "${RUN_DIR}/train_summary.json" ] && mkdir -p "${OUT_DIR}/${MODEL_NAME}" && cp "${RUN_DIR}/train_summary.json" "${OUT_DIR}/${MODEL_NAME}/train_summary.json"
   eval_synthid_model "${MODEL_NAME}" "${HF_DIR}"
@@ -231,8 +234,9 @@ if has_stage "train"; then
   fi
   train_vanilla_synthid "synthid_vanilla_b8_s${SEED}"
   train_matched_synthid "synthid_matched_p1_b8_p0_s${SEED}" 1 8 0 1 1e-6
-  train_matched_synthid "synthid_matched_p1_b16_p256_k4_s${SEED}" 1 16 256 4 1.5e-6
-  train_matched_synthid "synthid_matched_p3_b16_p2048_s${SEED}" 3 16 2048 1 1.5e-6
+  train_matched_synthid "synthid_matched_gain_p1_s${SEED}" 1 16 256 4 1.5e-6 --match-pool-policy gain
+  train_matched_synthid "synthid_matched_rb_p1_s${SEED}" 1 16 256 4 1.5e-6 --match-pool-policy gain --pair-dedupe rb_cross
+  train_matched_synthid "synthid_matched_rb_p3_s${SEED}" 3 16 2048 1 1.5e-6 --match-pool-policy gain --pair-dedupe rb_cross
 fi
 
 # Stage 4: Summary

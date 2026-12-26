@@ -40,6 +40,7 @@ METHOD_ORDER = [
     "matched",
     "matched_m2_b8",
     "matched_m2",
+    "matched_rb",
     "randctrl",
 ]
 

@@ -615,6 +615,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--grad-batch-size", type=int, default=4)
 
     p.add_argument("--keep-ckpt", action="store_true", help="Keep trained .safetensors weights after audit (uses ~4-6GB/model).")
+    p.add_argument(
+        "--keep-ckpt-models",
+        nargs="+",
+        default=None,
+        help="Keep seed=42 .safetensors weights ONLY for these base model_ids (e.g. Qwen2.5-3B Llama-3.2-3B) while freeing all other checkpoints.",
+    )
     p.add_argument("--overwrite", action="store_true", help="Re-train and re-score even if audit_record.json exists.")
     p.add_argument("--dry-run", action="store_true", help="Print exact job plan without executing.")
     p.add_argument("--oom-max-retries", type=int, default=60, help="Auto-retry count on GPU OOM / vLLM memory contention (default: 60).")
@@ -754,6 +760,7 @@ def main() -> None:
         if not train_file.exists():
             raise FileNotFoundError(f"Training parquet not found: {train_file}")
         eff_bsz = int(mcfg.get("batch_size_override", args.batch_size))
+        eff_lr = float(mcfg.get("lr_override", args.lr))
         train_cmd = [
             sys.executable,
             str(REPO_ROOT / mcfg["trainer"]),
@@ -763,7 +770,7 @@ def main() -> None:
             "--epochs", str(args.epochs),
             "--batch-size", str(eff_bsz),
             "--micro-batch-size", str(slot.base.micro_batch_size),
-            "--lr", str(args.lr),
+            "--lr", str(eff_lr),
             "--weight-decay", str(args.weight_decay),
             "--grad-clip", str(args.grad_clip),
             "--warmup-ratio", str(args.warmup_ratio),
@@ -974,7 +981,12 @@ def main() -> None:
 
         # Safe checkpoint weight cleanup (ONLY owned checkpoints under ckpt_root, NEVER external/base!)
         cleaned_gb = 0.0
-        if not args.keep_ckpt and not reused_external and not mcfg.get("no_train") and owned_hf_dir.exists():
+        keep_this = bool(args.keep_ckpt) or (
+            bool(args.keep_ckpt_models)
+            and slot.base.model_id in set(args.keep_ckpt_models)
+            and slot.seed == 42
+        )
+        if not keep_this and not reused_external and not mcfg.get("no_train") and owned_hf_dir.exists():
             cleaned_gb = cleanup_checkpoint_weights(owned_hf_dir, allowed_root=args.ckpt_root) / (1024**3)
 
         completed_now += 1
