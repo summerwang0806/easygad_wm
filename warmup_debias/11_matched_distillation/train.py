@@ -186,18 +186,19 @@ def main() -> None:
     )
     parser.add_argument(
         "--pair-dedupe",
-        choices=["none", "distinct", "canonical", "collapse", "rb_cross", "rb_intra"],
+        choices=["none", "distinct", "canonical", "collapse", "rb_cross", "rb_cross_uniform", "rb_intra"],
         default="none",
         help="none (legacy), distinct (without replacement), canonical (distinct then unique edges), "
              "collapse (same draws as none, retain one copy per undirected edge), "
              "rb_cross (exact Rao-Blackwellized complete cross-response pair graph), "
+             "rb_cross_uniform (complete cross-response pair graph with uniform edge weights 1.0), "
              "or rb_intra (rb_cross + intra-response fallback on structurally unmatched singleton prefixes)",
     )
     parser.add_argument(
         "--pair-degree-norm",
-        choices=["none", "inv_sqrt", "inv_max", "sinkhorn"],
+        choices=["none", "inv_sqrt", "inv_max", "inv_deg_avg", "sinkhorn"],
         default="none",
-        help="M3 structural degree balancing on the batch pair graph (strictly target-free, preserves exact watermark invariance)",
+        help="M3 structural degree balancing on the batch pair graph (strictly target-free, preserves exact watermark invariance; inv_deg_avg uses 0.5*(1/deg_p + 1/deg_q))",
     )
     parser.add_argument(
         "--pair-sinkhorn-iters",

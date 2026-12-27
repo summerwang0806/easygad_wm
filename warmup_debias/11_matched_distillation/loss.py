@@ -419,6 +419,13 @@ def _compute_structural_edge_weights(
             / float(max(deg[p1], deg[p2]))
             for p1, p2, u in edges
         ]
+    elif degree_norm == "inv_deg_avg":
+        weights = [
+            (float(prefix_weights.get(u, 1.0)) if prefix_weights is not None else 1.0)
+            * 0.5
+            * (1.0 / float(deg[p1]) + 1.0 / float(deg[p2]))
+            for p1, p2, u in edges
+        ]
     elif degree_norm == "sinkhorn":
         # Symmetric Sinkhorn-Knopp doubly-stochastic balancing toward target node marginal c(p) = prefix_weight(u).
         node_target: dict[tuple[int, int], float] = {}
@@ -476,16 +483,16 @@ def build_matched_pair_plan(
         raise ValueError(f"num_partners must be >= 1, got {num_partners}")
     if prefix_len < 1:
         raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
-    if pair_dedupe not in ("none", "distinct", "canonical", "collapse", "rb_cross", "rb_intra"):
+    if pair_dedupe not in ("none", "distinct", "canonical", "collapse", "rb_cross", "rb_cross_uniform", "rb_intra"):
         raise ValueError(f"Unsupported pair_dedupe={pair_dedupe!r}")
-    if pair_degree_norm not in ("none", "inv_sqrt", "inv_max", "sinkhorn"):
+    if pair_degree_norm not in ("none", "inv_sqrt", "inv_max", "inv_deg_avg", "sinkhorn"):
         raise ValueError(f"Unsupported pair_degree_norm={pair_degree_norm!r}")
-    if pair_dedupe in ("rb_cross", "rb_intra"):
+    if pair_dedupe in ("rb_cross", "rb_cross_uniform", "rb_intra"):
         if random_control:
             raise ValueError(f"random_control=True is not supported with pair_dedupe={pair_dedupe!r}")
         if pair_degree_norm != "none":
             raise ValueError(
-                f"pair_dedupe={pair_dedupe!r} already applies exact Rao-Blackwell degree balancing; "
+                f"pair_dedupe={pair_dedupe!r} defines its own complete-graph edge weighting; "
                 f"expected pair_degree_norm='none', got {pair_degree_norm!r}"
             )
     if include_first_token and input_ids is None:
@@ -536,10 +543,11 @@ def build_matched_pair_plan(
             eligible_targets.append(target)
             n_positions += 1
 
-    if pair_dedupe in ("rb_cross", "rb_intra"):
-        # Exact Rao-Blackwellized Complete Pair-Graph Expectation.
-        # Every unordered edge {p, q} is evaluated once with closed-form node-balanced weight
-        # w({p, q}) = 0.5 * (1/|N(p)| + 1/|N(q)|), strictly target-free (exact zero watermark bias).
+    if pair_dedupe in ("rb_cross", "rb_cross_uniform", "rb_intra"):
+        # Complete Pair-Graph modes (all strictly target-free -> exact zero watermark bias):
+        #   - rb_cross:         exact Rao-Blackwellized node-balanced weight 0.5 * (1/|N(p)| + 1/|N(q)|)
+        #   - rb_cross_uniform: complete cross-response graph with uniform edge weight 1.0 (ablation w/o degree weighting)
+        #   - rb_intra:         rb_cross + intra-response fallback on singleton prefixes
         e_rows: list[int] = []
         e_cols: list[int] = []
         e_toks: list[int] = []
@@ -554,6 +562,8 @@ def build_matched_pair_plan(
         max_deg_rb = 0
         w_log_w_sum = 0.0
         allow_intra = pair_dedupe == "rb_intra"
+        uniform_edge = pair_dedupe == "rb_cross_uniform"
+        use_edge_weights = (not uniform_edge) or (prefix_weights is not None)
 
         for prev_key, rows_map in groups.items():
             pref_w = float(prefix_weights.get(prev_key, 1.0)) if prefix_weights is not None else 1.0
@@ -607,7 +617,7 @@ def build_matched_pair_plan(
                     deg_b = n_u - c_b
                     if deg_b > max_deg_rb:
                         max_deg_rb = deg_b
-                    w_ab = 0.5 * (inv_a + 1.0 / float(deg_b)) * pref_w
+                    w_ab = pref_w if uniform_edge else 0.5 * (inv_a + 1.0 / float(deg_b)) * pref_w
                     n_edges_ab = c_a * c_b
                     total_pairs_rb += n_edges_ab
                     total_weight_rb += n_edges_ab * w_ab
@@ -621,7 +631,8 @@ def build_matched_pair_plan(
                                 e_rows.extend((i, i, j, j))
                                 e_cols.extend((t, t, s, s))
                                 e_toks.extend((a, b, b, a))
-                                e_weights.append(w_ab)
+                                if use_edge_weights:
+                                    e_weights.append(w_ab)
                             else:
                                 equal_weight_rb += w_ab
 
