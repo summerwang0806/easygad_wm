@@ -95,21 +95,33 @@ eval_synthid_model() {
   [ "${OVERWRITE_EVAL}" = "1" ] && EXTRA+=(--overwrite)
 
   echo "--- [EVAL SynthID] ${MODEL_NAME} ---"
-  python warmup_debias/11_matched_distillation/eval_synthid_radioactivity.py \
-    --model-name "${MODEL_NAME}" \
-    --model-path "${MODEL_PATH}" \
-    --teacher-model "${TEACHER_MODEL}" \
-    --train-parquet "${OUT_TRAIN}" \
-    --test-parquet "${OUT_TEST}" \
-    --clean-eval-parquet "${SRC_TEST}" \
-    --out-dir "${OUT_DIR}" \
-    --num-layers "${NUM_LAYERS}" \
-    --context-width "${CTX_WIDTH}" \
-    --seeding-scheme "${SEEDING_SCHEME}" \
-    --hash-key "${HASH_KEY}" \
-    --gpu-memory-utilization "${EVAL_GPU_UTIL}" \
-    --seed "${SEED}" \
-    "${EXTRA[@]}"
+  local ATTEMPT=1
+  while true; do
+    if python warmup_debias/11_matched_distillation/eval_synthid_radioactivity.py \
+      --model-name "${MODEL_NAME}" \
+      --model-path "${MODEL_PATH}" \
+      --teacher-model "${TEACHER_MODEL}" \
+      --train-parquet "${OUT_TRAIN}" \
+      --test-parquet "${OUT_TEST}" \
+      --clean-eval-parquet "${SRC_TEST}" \
+      --out-dir "${OUT_DIR}" \
+      --num-layers "${NUM_LAYERS}" \
+      --context-width "${CTX_WIDTH}" \
+      --seeding-scheme "${SEEDING_SCHEME}" \
+      --hash-key "${HASH_KEY}" \
+      --gpu-memory-utilization "${EVAL_GPU_UTIL}" \
+      --seed "${SEED}" \
+      "${EXTRA[@]}"; then
+      break
+    fi
+    if [ "${ATTEMPT}" -ge 3 ]; then
+      echo "[ERROR] eval_synthid_radioactivity failed after ${ATTEMPT} attempts for ${MODEL_NAME}"
+      return 1
+    fi
+    echo "[WARN] eval_synthid_radioactivity failed (attempt ${ATTEMPT}/3) for ${MODEL_NAME}; retrying in 20s..."
+    ATTEMPT=$((ATTEMPT + 1))
+    sleep 20
+  done
 }
 
 train_vanilla_synthid() {

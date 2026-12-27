@@ -1838,6 +1838,188 @@ def forward_prompt_swap_loss(
     return mean_loss, stats
 
 
+def _forward_and_backward_matched_stop_low_vram(
+    forward_fn: Any,
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+    labels: torch.Tensor,
+    eos_id: int,
+    *,
+    micro_batch_size: int = 2,
+    stop_weight: float = 1.0,
+    num_partners: int = 1,
+    include_first_token: bool = True,
+    random_control: bool = False,
+    prefix_len: int = 1,
+    pair_dedupe: str = "none",
+    pair_degree_norm: str = "none",
+    pair_sinkhorn_iters: int = 5,
+    prefix_weights: dict[Any, float] | None = None,
+    rng: Any = None,
+    device: str | torch.device = "cpu",
+) -> tuple[float, float, float, float, dict[str, Any]]:
+    """Exact 2-pass decoupled backward for Matched + Stop (1 micro-batch graph in VRAM at a time).
+
+    Mathematically identical to single-pass `forward_chunked_matched_and_stop_loss(...).backward()`:
+      Pass 1 (torch.no_grad): gather detached scalar logits s_k across micro-batches, run
+        exact `compute_matched_loss_from_scores(s)` backward ONLY wrt the 1D vector `s` to obtain
+        exact upstream score gradients `g_k = dL_matched / ds_k`.
+      Pass 2 (per micro-batch): forward ONE micro-batch, form
+        `sum_{k in chunk} g_k * s_k + (stop_weight / N_stop) * stop_sum_chunk`,
+        and call `.backward()` immediately before freeing the micro-batch graph.
+    """
+    bsz = input_ids.size(0)
+    plan = build_matched_pair_plan(
+        labels,
+        eos_id,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+        rng=rng,
+        num_partners=num_partners,
+        include_first_token=include_first_token,
+        random_control=random_control,
+        prefix_len=prefix_len,
+        pair_dedupe=pair_dedupe,
+        pair_degree_norm=pair_degree_norm,
+        pair_sinkhorn_iters=pair_sinkhorn_iters,
+        prefix_weights=prefix_weights,
+    )
+    chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
+    num_chunks = len(chunk_specs)
+
+    chunk_max_lens: list[int] = []
+    chunk_stop_counts: list[int] = []
+    for spec in chunk_specs:
+        rs, re = spec.r_start, spec.r_end
+        mb_mask_cpu = attention_mask[rs:re]
+        active_lens = mb_mask_cpu.sum(dim=1)
+        max_len = max(2, int(active_lens.max().item()))
+        if spec.cols:
+            max_len = max(max_len, max(spec.cols) + 2)
+        max_len = min(max_len, input_ids.size(1))
+        chunk_max_lens.append(max_len)
+        if stop_weight != 0.0:
+            chunk_stop_counts.append(int((labels[rs:re, 1:max_len] != -100).sum().item()))
+        else:
+            chunk_stop_counts.append(0)
+    total_stop_count = sum(chunk_stop_counts)
+
+    # Pass 1: no_grad scalar logit gather for exact matched loss + upstream dL/ds gradients
+    detached_chunks: list[torch.Tensor] = []
+    chunk_score_lens: list[int] = []
+    with torch.no_grad():
+        for c_idx, spec in enumerate(chunk_specs):
+            n_s = len(spec.local_rows)
+            chunk_score_lens.append(n_s)
+            if n_s == 0:
+                continue
+            rs, re = spec.r_start, spec.r_end
+            max_len = chunk_max_lens[c_idx]
+            mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
+            mb_mask = attention_mask[rs:re, :max_len].to(device, non_blocking=True)
+            fwd_out = forward_fn(mb_ids, mb_mask)
+            mb_logits = fwd_out[0] if isinstance(fwd_out, tuple) else fwd_out
+            lr_t = torch.tensor(spec.local_rows, device=mb_logits.device, dtype=torch.long)
+            c_t = torch.tensor(spec.cols, device=mb_logits.device, dtype=torch.long)
+            v_t = torch.tensor(spec.toks, device=mb_logits.device, dtype=torch.long)
+            detached_chunks.append(mb_logits[lr_t, c_t, v_t].float().detach())
+            del mb_logits, fwd_out
+
+    g_chunks: list[torch.Tensor | None] = [None] * num_chunks
+    if detached_chunks:
+        cat_scores = torch.cat(detached_chunks, dim=0).detach().requires_grad_(True)
+        perm_t = torch.tensor(inv_perm, device=cat_scores.device, dtype=torch.long)
+        ordered_scores = cat_scores[perm_t]
+        zero_anchor = torch.zeros((), device=cat_scores.device, dtype=torch.float32)
+        loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
+        loss_matched_val = float(loss_matched.detach().item())
+        if loss_matched.requires_grad:
+            loss_matched.backward()
+            assert cat_scores.grad is not None
+            g_all = cat_scores.grad.detach()
+            offset = 0
+            for c_idx, n_s in enumerate(chunk_score_lens):
+                if n_s > 0:
+                    g_chunks[c_idx] = g_all[offset : offset + n_s]
+                    offset += n_s
+    else:
+        zero_anchor = torch.zeros((), device=device, dtype=torch.float32)
+        loss_matched = compute_matched_loss_from_scores(None, plan, zero_anchor)
+        loss_matched_val = float(loss_matched.detach().item())
+
+    # Pass 2: per-micro-batch forward + immediate backward (constant O(1) activation VRAM)
+    stop_sum_val = 0.0
+    stop_count_check = 0
+    for c_idx, spec in enumerate(chunk_specs):
+        has_matched = (chunk_score_lens[c_idx] > 0) and (g_chunks[c_idx] is not None)
+        has_stop = (stop_weight != 0.0) and (chunk_stop_counts[c_idx] > 0) and (total_stop_count > 0)
+        if not (has_matched or has_stop):
+            continue
+        rs, re = spec.r_start, spec.r_end
+        max_len = chunk_max_lens[c_idx]
+        mb_ids = input_ids[rs:re, :max_len].to(device, non_blocking=True)
+        mb_mask = attention_mask[rs:re, :max_len].to(device, non_blocking=True)
+        mb_lbl = labels[rs:re, :max_len].to(device, non_blocking=True)
+        fwd_out = forward_fn(mb_ids, mb_mask)
+        mb_logits = fwd_out[0] if isinstance(fwd_out, tuple) else fwd_out
+
+        mb_surr: torch.Tensor | None = None
+        if has_matched:
+            lr_t = torch.tensor(spec.local_rows, device=mb_logits.device, dtype=torch.long)
+            c_t = torch.tensor(spec.cols, device=mb_logits.device, dtype=torch.long)
+            v_t = torch.tensor(spec.toks, device=mb_logits.device, dtype=torch.long)
+            s_c = mb_logits[lr_t, c_t, v_t].float()
+            g_c = g_chunks[c_idx]
+            assert g_c is not None
+            mb_surr = (s_c * g_c).sum()
+
+        if has_stop:
+            mb_stop_sum, mb_stop_n = binary_stopping_loss_sum(mb_logits, mb_lbl, eos_id)
+            stop_sum_val += float(mb_stop_sum.detach().item())
+            stop_count_check += mb_stop_n
+            stop_term = (float(stop_weight) / float(total_stop_count)) * mb_stop_sum
+            mb_surr = stop_term if mb_surr is None else (mb_surr + stop_term)
+
+        if mb_surr is not None and mb_surr.requires_grad:
+            mb_surr.backward()
+        del mb_logits, fwd_out, mb_surr
+
+    loss_stop_val = (stop_sum_val / float(total_stop_count)) if (stop_weight != 0.0 and total_stop_count > 0) else 0.0
+    total_loss_val = loss_matched_val + float(stop_weight) * loss_stop_val
+
+    stats: dict[str, Any] = plan.stats_dict()
+    stats.update(
+        {
+            "stop_positions": stop_count_check if stop_weight != 0.0 else 0,
+            "content_loss_mode": "matched",
+            "loss_unmatched_ce": 0.0,
+            "m3_positions": 0,
+            "loss_m3": 0.0,
+            "mtp_positions": 0,
+            "mtp_collisions": 0,
+            "loss_mtp": 0.0,
+            "unm_mode": "none",
+            "unm_pnce_positions": 0,
+            "unm_pnce_unmatched_positions": 0,
+            "unm_kl_positions": 0,
+            "unm_ent_positions": 0,
+            "loss_unm_pnce": 0.0,
+            "loss_unm_kl": 0.0,
+            "loss_unm_ent": 0.0,
+            "effective_total_covered": int(stats.get("covered_positions", 0)),
+            "swap_pairs": 0,
+            "swap_skipped_examples": 0,
+            "swap_total_examples": int(input_ids.size(0)),
+            "swap_mean_D": 0.0,
+            "swap_mean_sigma_neg_D": 0.0,
+            "swap_mean_pos_nll": 0.0,
+            "swap_mean_neg_nll": 0.0,
+            "loss_prompt_swap": 0.0,
+        }
+    )
+    return total_loss_val, loss_matched_val, loss_stop_val, 0.0, stats
+
+
 def forward_and_backward_matched_stop_and_prompt_swap(
     forward_fn: Any,
     input_ids: torch.Tensor,
@@ -1947,6 +2129,34 @@ def forward_and_backward_matched_stop_and_prompt_swap(
         return float(prompt_swap_weight) * swap_val, 0.0, 0.0, swap_val, stats
 
     if prompt_swap_weight <= 0.0:
+        if (
+            unm_balance is None
+            and content_loss_mode == "matched"
+            and unmatched_ce_weight == 0.0
+            and m3_weight == 0.0
+            and mtp_weight == 0.0
+            and unm_mode == "none"
+            and micro_batch_size < input_ids.size(0)
+        ):
+            return _forward_and_backward_matched_stop_low_vram(
+                forward_fn,
+                input_ids,
+                attention_mask,
+                labels,
+                eos_id,
+                micro_batch_size=micro_batch_size,
+                stop_weight=stop_weight,
+                num_partners=num_partners,
+                include_first_token=include_first_token,
+                random_control=random_control,
+                prefix_len=prefix_len,
+                pair_dedupe=pair_dedupe,
+                pair_degree_norm=pair_degree_norm,
+                pair_sinkhorn_iters=pair_sinkhorn_iters,
+                prefix_weights=prefix_weights,
+                rng=rng,
+                device=device,
+            )
         balance_terms = {} if unm_balance is not None else None
         total_loss, loss_matched, loss_stop, stats = forward_chunked_matched_and_stop_loss(
             forward_fn,
