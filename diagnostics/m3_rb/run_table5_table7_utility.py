@@ -204,9 +204,29 @@ def _eval_dolly_and_lmeval(
         max_prompt, max_new = 2048, 1536
 
     if overwrite or not student_jsonl.is_file():
+        # Non-invasive wrapper adding the exact warmup_debias/common/data.py fallback
+        # when a base model tokenizer (e.g. Llama-3.2-1B / Llama-3.2-3B) lacks chat_template.
+        gen_wrapper = (
+            "import sys; sys.path.insert(0, '.')\n"
+            "import wm_test.generate_compare_score as gcs\n"
+            "def _render_prompt_safe(tokenizer, messages, max_tokens):\n"
+            "    if hasattr(tokenizer, 'apply_chat_template') and getattr(tokenizer, 'chat_template', None):\n"
+            "        prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)\n"
+            "    else:\n"
+            "        parts = [f\"{m.get('role', 'user')}: {m.get('content', '')}\" for m in messages]\n"
+            "        prompt = '\\n'.join(parts) + '\\nassistant: '\n"
+            "    prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)\n"
+            "    if len(prompt_ids) > max_tokens:\n"
+            "        prompt_ids = prompt_ids[:max_tokens]\n"
+            "        prompt = tokenizer.decode(prompt_ids, skip_special_tokens=False)\n"
+            "    return prompt\n"
+            "gcs.render_prompt = _render_prompt_safe\n"
+            "gcs.main()\n"
+        )
         gen_cmd = [
             sys.executable,
-            str(REPO_ROOT / "wm_test/generate_compare_score.py"),
+            "-c",
+            gen_wrapper,
             "--student-model", str(hf_dir),
             "--base-model", base_ref_model,
             "--student-output", str(student_jsonl),
