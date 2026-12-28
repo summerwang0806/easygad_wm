@@ -1,6 +1,6 @@
 # Table 5 (3B Scale-Up) & Table 7 (1B Cross-Arch) Combined Summary
 
-- Generated (UTC): `2026-12-27T15:20:31.836579+00:00`
+- Generated (UTC): `2026-12-28T11:01:25.006936+00:00`
 
 | Model | Method | WM Rank/200 (z) | OW orig z (-log10p) | OW train z (-log10p) | ROUGE-L (14B) ↑ | Sev. Rep. ↓ | 4-Task Avg ↑ | LAMBADA ↑ |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
