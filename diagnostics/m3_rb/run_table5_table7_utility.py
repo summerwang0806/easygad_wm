@@ -134,8 +134,53 @@ def _model_max_ctx(hf_dir: Path) -> int:
     return 4096
 
 
-def _run_retry(cmd: list[str], env: dict[str, str], retries: int = 3, sleep_s: int = 20) -> None:
+def _query_free_vram_gb() -> float | None:
+    vis = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0].strip()
+    if not vis.isdigit():
+        return None
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.free",
+                "--format=csv,noheader,nounits",
+                "-i",
+                vis,
+            ],
+            text=True,
+            timeout=10,
+        ).strip()
+        return float(out.splitlines()[0].strip()) / 1024.0
+    except Exception:
+        return None
+
+
+def _wait_for_vram(needed_gb: float, wait_sec: int = 60) -> None:
+    if needed_gb <= 0.0:
+        return
+    waited = 0
+    while True:
+        free_gb = _query_free_vram_gb()
+        if free_gb is None or free_gb >= needed_gb:
+            return
+        print(
+            f"  [VRAM WAIT] free={free_gb:.1f} GiB < needed={needed_gb:.1f} GiB; "
+            f"sleeping {wait_sec}s (waited {waited}s)...",
+            flush=True,
+        )
+        time.sleep(wait_sec)
+        waited += wait_sec
+
+
+def _run_retry(
+    cmd: list[str],
+    env: dict[str, str],
+    retries: int = 60,
+    sleep_s: int = 60,
+    needed_vram_gb: float = 0.0,
+) -> None:
     for attempt in range(1, retries + 1):
+        _wait_for_vram(needed_vram_gb, wait_sec=sleep_s)
         print(f"  [RUN attempt {attempt}/{retries}] {' '.join(cmd)}", flush=True)
         res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env)
         if res.returncode == 0:
@@ -153,6 +198,8 @@ def _train_baseline(
     models_dir: Path,
     env: dict[str, str],
     offload_optim_gb: float = 0.0,
+    oom_max_retries: int = 60,
+    oom_wait_sec: int = 60,
 ) -> None:
     mcfg = METHOD_REGISTRY[job.method]
     bspec = BASE_SPEC_BY_ID[job.base_model]
@@ -185,7 +232,8 @@ def _train_baseline(
     ]
     if offload_optim_gb > 0.0:
         cmd.extend(["--offload-optim-gb", str(offload_optim_gb)])
-    _run_retry(cmd, env, retries=2, sleep_s=30)
+    need_gb = max(12.0, bspec.params_b * 15.5 + 1.5 - offload_optim_gb)
+    _run_retry(cmd, env, retries=oom_max_retries, sleep_s=oom_wait_sec, needed_vram_gb=need_gb)
 
 
 def _eval_dolly_and_lmeval(
@@ -247,7 +295,8 @@ def _eval_dolly_and_lmeval(
             "--overwrite",
             "--skip-existing-base",
         ]
-        _run_retry(gen_cmd, env, retries=3, sleep_s=20)
+        vllm_need_gb = max(12.0, BASE_SPEC_BY_ID[job.base_model].params_b * 2.5 + 14.0)
+        _run_retry(gen_cmd, env, retries=60, sleep_s=45, needed_vram_gb=vllm_need_gb)
 
     if overwrite or not report_md.is_file():
         eval_cmd = [
@@ -259,7 +308,7 @@ def _eval_dolly_and_lmeval(
             "--output", str(report_md),
             "--no-ppl",
         ]
-        _run_retry(eval_cmd, env, retries=2, sleep_s=10)
+        _run_retry(eval_cmd, env, retries=3, sleep_s=10)
 
     dolly_metrics = parse_dolly_report_md(report_md)
 
@@ -292,7 +341,8 @@ def _eval_dolly_and_lmeval(
             "--seed", seed_arg,
             "--output_path", str(lmeval_dir),
         ]
-        _run_retry(lm_cmd, env, retries=2, sleep_s=20)
+        lm_need_gb = max(6.0, BASE_SPEC_BY_ID[job.base_model].params_b * 2.5 + 4.0)
+        _run_retry(lm_cmd, env, retries=60, sleep_s=45, needed_vram_gb=lm_need_gb)
 
     lm_metrics = parse_lmeval_result(lmeval_dir)
     return {
