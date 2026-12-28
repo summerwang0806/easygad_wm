@@ -1,6 +1,6 @@
 # 50-Model Cross-Architecture Black-Box Audit Summary (Zero Pseudoreplication)
 
-- **Generated (UTC)**: `2026-12-20T13:28:29.169670+00:00`
+- **Generated (UTC)**: `2026-12-27T21:32:46.483772+00:00`
 - **Protocol**: 1 independent student model = 1 sample (full-param fp32 global-token-mean SFT, 200-key WM-Basin bank, 2,000 responses/model)
 - **Clean Negative Models (`clean`)**: `N = 50` (used for cross-model AUROC & FPR verification)
 
@@ -19,6 +19,7 @@
 | **Unstructured Pruning (20%)** (`prune20`) | 50 | 36.0% | 86.0% | 96.0% | 0.998 | 4.0/200 | 0.020 | +2.12 ± 0.49 | +0.2019 | 0.48 |
 | **NPO (COLM 2024)** (`npo`) | 50 | 2.0% | 6.0% | 16.0% | 0.662 | 43.5/200 | 0.217 | +0.52 ± 0.94 | -0.0085 | 0.92 |
 | **Ours-Matched (M1, B=8, K=1)** (`matched`) | 50 | 0.0% | 0.0% | 6.0% | 0.643 | 60.5/200 | 0.302 | +0.46 ± 0.63 | +0.1510 | 0.38 |
+| **Ours-Matched + M2 + M3 (RB-Graph, B=16, P=256, K=4)** (`matched_rb`) | 50 | 0.0% | 2.0% | 14.0% | 0.684 | 50.0/200 | 0.250 | +0.59 ± 0.69 | +0.1832 | 0.39 |
 
 ## 2. Table 2 & Table 6 — Sander '24 Corpus-Filtered Cross-Model Detection
 
@@ -35,6 +36,7 @@
 | **Unstructured Pruning (20%)** (`prune20`) | 50 | 84.0% | 78.0% | 56.0% | 38.0% | +2.70 ± 1.25 | 2.44 |
 | **NPO (COLM 2024)** (`npo`) | 50 | 20.0% | 12.0% | 4.0% | 0.0% | +0.22 ± 1.04 | 0.30 |
 | **Ours-Matched (M1, B=8, K=1)** (`matched`) | 50 | 6.0% | 2.0% | 0.0% | 0.0% | -0.12 ± 0.79 | 0.26 |
+| **Ours-Matched + M2 + M3 (RB-Graph, B=16, P=256, K=4)** (`matched_rb`) | 50 | 4.0% | 0.0% | 0.0% | 0.0% | -0.30 ± 0.92 | 0.23 |
 
 ## 3. Table 2 & Table 7 — Open-Weight Cross-Model Detection (`orig. 512` & `train 512`)
 
@@ -51,6 +53,7 @@
 | **Unstructured Pruning (20%)** (`prune20`) | 50 | 94.0% | 94.0% | 94.0% | +5.44 | 94.0% | 94.0% | 94.0% | +7.03 |
 | **NPO (COLM 2024)** (`npo`) | 50 | 32.0% | 26.0% | 16.0% | +1.12 | 22.0% | 16.0% | 12.0% | +0.96 |
 | **Ours-Matched (M1, B=8, K=1)** (`matched`) | 50 | 4.0% | 0.0% | 0.0% | +0.71 | 0.0% | 0.0% | 0.0% | +0.06 |
+| **Ours-Matched + M2 + M3 (RB-Graph, B=16, P=256, K=4)** (`matched_rb`) | 50 | 4.0% | 0.0% | 0.0% | +0.56 | 0.0% | 0.0% | 0.0% | -0.10 |
 
 ## 4. Per-Architecture Family Breakdown (Cross-Family Generalization)
 
@@ -109,3 +112,8 @@
 | `matched` | Pythia | 2 | 0.0% | 119.0/200 | -0.29 | 0.0% | +0.13 |
 | `matched` | Qwen2.5 | 18 | 0.0% | 51.0/200 | +0.73 | 0.0% | -0.51 |
 | `matched` | Qwen3 | 12 | 0.0% | 37.5/200 | +0.81 | 0.0% | -0.09 |
+| `matched_rb` | Gemma-2 | 3 | 0.0% | 159.0/200 | -0.74 | 0.0% | -0.87 |
+| `matched_rb` | Llama | 15 | 0.0% | 63.0/200 | +0.53 | 0.0% | -0.57 |
+| `matched_rb` | Pythia | 2 | 0.0% | 74.0/200 | +0.29 | 0.0% | +0.02 |
+| `matched_rb` | Qwen2.5 | 18 | 0.0% | 44.5/200 | +0.65 | 0.0% | -0.29 |
+| `matched_rb` | Qwen3 | 12 | 8.3% | 39.0/200 | +0.95 | 0.0% | +0.14 |
