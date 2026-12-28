@@ -114,6 +114,12 @@ def main() -> None:
         default=0.0,
         help="Optional label smoothing epsilon in [0, 1) for standard SFT CE.",
     )
+    parser.add_argument(
+        "--offload-optim-gb",
+        type=float,
+        default=0.0,
+        help="Optional GiB of AdamW (m, v) states to keep in CPU RAM (exact fp32 AdamW math on GPU per param).",
+    )
     args = parser.parse_args()
 
     if not (0.0 <= args.label_smoothing < 1.0):
@@ -150,18 +156,114 @@ def main() -> None:
         total_steps = min(total_steps, args.max_steps)
     warmup_steps = int(total_steps * args.warmup_ratio)
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+    offload_params: list[torch.nn.Parameter] = []
+    gpu_params: list[torch.nn.Parameter] = []
+    offload_target_bytes = int(max(0.0, float(args.offload_optim_gb)) * (1024**3))
+    if offload_target_bytes > 0:
+        # Offload largest parameters' (m, v) states (8 bytes/param) until target GiB is freed.
+        all_params = [p for p in model.parameters() if p.requires_grad]
+        by_size = sorted(range(len(all_params)), key=lambda i: all_params[i].numel(), reverse=True)
+        chosen: set[int] = set()
+        acc_bytes = 0
+        for idx in by_size:
+            if acc_bytes >= offload_target_bytes:
+                break
+            chosen.add(idx)
+            acc_bytes += all_params[idx].numel() * 8
+        for idx, p in enumerate(all_params):
+            if idx in chosen:
+                offload_params.append(p)
+            else:
+                gpu_params.append(p)
+        print(
+            f"[01_vanilla_sft_ctrl] CPU-offloading AdamW (m,v) for {len(offload_params)}/{len(all_params)} params "
+            f"({acc_bytes / (1024**3):.2f} GiB freed)",
+            flush=True,
+        )
+    else:
+        gpu_params = [p for p in model.parameters() if p.requires_grad]
+
+    optimizer = (
+        torch.optim.AdamW(gpu_params, lr=args.lr, weight_decay=args.weight_decay, foreach=False)
+        if gpu_params
+        else None
+    )
+    offload_state: list[tuple[torch.Tensor, torch.Tensor]] = [
+        (torch.zeros_like(p, device="cpu", dtype=torch.float32), torch.zeros_like(p, device="cpu", dtype=torch.float32))
+        for p in offload_params
+    ]
+
+    def _step_offloaded_adamw(step_num: int, lr_val: float) -> None:
+        if not offload_params:
+            return
+        beta1, beta2, eps, wd = 0.9, 0.999, 1e-8, float(args.weight_decay)
+        bc1 = 1.0 - (beta1 ** step_num)
+        bc2 = 1.0 - (beta2 ** step_num)
+        step_size = lr_val / bc1
+        with torch.no_grad():
+            for p, (m_cpu, v_cpu) in zip(offload_params, offload_state):
+                if p.grad is None:
+                    continue
+                g = p.grad.float()
+                m = m_cpu.to(p.device, non_blocking=False)
+                v = v_cpu.to(p.device, non_blocking=False)
+                if wd != 0.0:
+                    p.mul_(1.0 - lr_val * wd)
+                m.mul_(beta1).add_(g, alpha=1.0 - beta1)
+                v.mul_(beta2).addcmul_(g, g, value=1.0 - beta2)
+                denom = (v.sqrt() / (bc2 ** 0.5)).add_(eps)
+                p.addcdiv_(m, denom, value=-step_size)
+                m_cpu.copy_(m, non_blocking=False)
+                v_cpu.copy_(v, non_blocking=False)
+                del m, v, g, denom
+                p.grad = None
+
+    use_valid_only_lm_head = hasattr(model, "model") and hasattr(model, "lm_head")
+
+    def _causal_ce_forward(
+        c_ids: torch.Tensor,
+        c_mask: torch.Tensor,
+        c_lbl: torch.Tensor,
+        reduction: str,
+    ) -> torch.Tensor:
+        if not use_valid_only_lm_head:
+            out = model(input_ids=c_ids, attention_mask=c_mask)
+            return compute_causal_ce_loss(
+                out.logits,
+                c_lbl,
+                reduction=reduction,
+                label_smoothing=args.label_smoothing,
+            )
+        # Project lm_head ONLY on valid non-(-100) shifted positions (mathematically identical,
+        # avoids allocating [B, full_seq_len, V] logits on masked prompt tokens).
+        shift_labels = c_lbl[:, 1:]
+        valid = shift_labels != -100
+        base_out = model.model(input_ids=c_ids, attention_mask=c_mask)
+        if not bool(valid.any().item()):
+            return base_out.last_hidden_state.float().sum() * 0.0
+        h_valid = base_out.last_hidden_state[:, :-1, :][valid]
+        y_valid = shift_labels[valid]
+        logits_valid = model.lm_head(h_valid).float()
+        return torch.nn.functional.cross_entropy(
+            logits_valid,
+            y_valid,
+            reduction=reduction,
+            label_smoothing=float(args.label_smoothing),
+        )
 
     print(
         f"[01_vanilla_sft_ctrl] samples={len(ds)}, batch_size={args.batch_size}, "
         f"micro_bsz={args.micro_batch_size}, grad_accum={grad_accum}, total_steps={total_steps}, "
         f"lr={args.lr}, schedule={args.lr_schedule}, loss_agg={args.loss_agg}, "
-        f"label_smoothing={args.label_smoothing}",
+        f"label_smoothing={args.label_smoothing}, valid_only_lm_head={use_valid_only_lm_head}",
         flush=True,
     )
 
     model.train()
-    optimizer.zero_grad(set_to_none=True)
+    if optimizer is not None:
+        optimizer.zero_grad(set_to_none=True)
+    for p in offload_params:
+        p.grad = None
     global_step = 0
     total_tokens_seen = 0
     t0 = time.time()
@@ -188,13 +290,7 @@ def main() -> None:
                     c_mask = mb["cond_attention_mask"].to(device, non_blocking=True)
                     c_lbl = mb["cond_labels"].to(device, non_blocking=True)
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                        out = model(input_ids=c_ids, attention_mask=c_mask)
-                        loss_sum = compute_causal_ce_loss(
-                            out.logits,
-                            c_lbl,
-                            reduction="sum",
-                            label_smoothing=args.label_smoothing,
-                        )
+                        loss_sum = _causal_ce_forward(c_ids, c_mask, c_lbl, reduction="sum")
                         loss = loss_sum / float(total_valid_tokens)
                     loss.backward()
                     accum_loss += float(loss.item())
@@ -205,16 +301,7 @@ def main() -> None:
                     c_lbl = mb["cond_labels"].to(device, non_blocking=True)
                     total_tokens_seen += count_valid_causal_tokens(mb["cond_labels"])
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                        out = model(input_ids=c_ids, attention_mask=c_mask)
-                        loss = (
-                            compute_causal_ce_loss(
-                                out.logits,
-                                c_lbl,
-                                reduction="mean",
-                                label_smoothing=args.label_smoothing,
-                            )
-                            / grad_accum
-                        )
+                        loss = _causal_ce_forward(c_ids, c_mask, c_lbl, reduction="mean") / grad_accum
                     loss.backward()
                     accum_loss += float(loss.item())
 
@@ -226,11 +313,13 @@ def main() -> None:
                 args.lr,
                 schedule=args.lr_schedule,
             )
-            for pg in optimizer.param_groups:
-                pg["lr"] = lr_now
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
+            if optimizer is not None:
+                for pg in optimizer.param_groups:
+                    pg["lr"] = lr_now
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+            _step_offloaded_adamw(global_step + 1, lr_now)
             global_step += 1
 
             if global_step % args.log_every == 0 or global_step == 1:

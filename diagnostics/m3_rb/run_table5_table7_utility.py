@@ -147,7 +147,13 @@ def _run_retry(cmd: list[str], env: dict[str, str], retries: int = 3, sleep_s: i
             raise subprocess.CalledProcessError(res.returncode, cmd)
 
 
-def _train_baseline(job: UtilJob, out_run_dir: Path, models_dir: Path, env: dict[str, str]) -> None:
+def _train_baseline(
+    job: UtilJob,
+    out_run_dir: Path,
+    models_dir: Path,
+    env: dict[str, str],
+    offload_optim_gb: float = 0.0,
+) -> None:
     mcfg = METHOD_REGISTRY[job.method]
     bspec = BASE_SPEC_BY_ID[job.base_model]
     base_path = models_dir / job.base_model
@@ -177,6 +183,8 @@ def _train_baseline(job: UtilJob, out_run_dir: Path, models_dir: Path, env: dict
         "--seed", str(job.seed),
         *mcfg["extra_args"],
     ]
+    if offload_optim_gb > 0.0:
+        cmd.extend(["--offload-optim-gb", str(offload_optim_gb)])
     _run_retry(cmd, env, retries=2, sleep_s=30)
 
 
@@ -381,6 +389,8 @@ def main() -> None:
     p.add_argument("--audit-root", type=Path, default=Path("diagnostics/results/multi_model_50"))
     p.add_argument("--out-dir", type=Path, default=Path("diagnostics/results/m3_rb/table5_table7_utility"))
     p.add_argument("--gpu-memory-utilization", type=float, default=0.40)
+    p.add_argument("--offload-optim-gb", type=float, default=0.0, help="Offload GiB of AdamW (m,v) to CPU RAM during baseline training.")
+    p.add_argument("--models", nargs="+", default=None, help="Optional subset of base_model names (e.g. Qwen2.5-3B or Llama-3.2-3B).")
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
@@ -398,6 +408,9 @@ def main() -> None:
     env.setdefault("TRANSFORMERS_OFFLINE", "1")
 
     jobs = [j for j in ALL_JOBS if j.group == args.group]
+    if args.models:
+        wanted = set(args.models)
+        jobs = [j for j in jobs if j.base_model in wanted]
     print(f"[table5_table7] group={args.group} | {len(jobs)} jobs | gpu_mem_util={args.gpu_memory_utilization}", flush=True)
     if args.dry_run:
         for i, j in enumerate(jobs, 1):
@@ -430,7 +443,7 @@ def main() -> None:
                 hf_dir = run_dir / "hf_model"
                 owned_tmp = True
                 if not _has_weights(hf_dir) or args.overwrite:
-                    _train_baseline(job, run_dir, args.models_dir, env)
+                    _train_baseline(job, run_dir, args.models_dir, env, offload_optim_gb=args.offload_optim_gb)
 
         rec = _eval_dolly_and_lmeval(job, hf_dir, job_out, args.gpu_memory_utilization, env, args.overwrite)
         rec["elapsed_sec"] = round(time.time() - t0, 2)
