@@ -264,6 +264,18 @@ def score_predictions(
     return metrics, records
 
 
+def _load_wn_logits_processor(wn_rules: Path | None, wn_strength: float, tokenizer: Any) -> Any | None:
+    if wn_rules is None:
+        return None
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from baseline_acl.inverse_watermark import RuleTable, VLLMInverseWatermarkProcessor
+
+    rules = RuleTable.load(wn_rules)
+    rules.validate_tokenizer(tokenizer)
+    return VLLMInverseWatermarkProcessor(rules, strength=wn_strength, cache_tensors=True)
+
+
 def run_benchmark_vllm(
     llm: Any,
     tokenizer: Any,
@@ -273,6 +285,7 @@ def run_benchmark_vllm(
     prompt_mode: str,
     max_new_tokens: int,
     limit: int | None,
+    logits_processors: list[Any] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     from vllm import SamplingParams
 
@@ -282,12 +295,15 @@ def run_benchmark_vllm(
 
     prompts = [build_5shot_prompt(it["question"], mode=prompt_mode, tokenizer=tokenizer) for it in items]
     stops = ["\nQuestion:", "\n\nQuestion:", "<|im_end|>", "<|endoftext|>"]
-    params = SamplingParams(
-        temperature=0.0,
-        top_p=1.0,
-        max_tokens=max_new_tokens,
-        stop=stops,
-    )
+    sp_kwargs: dict[str, Any] = {
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "max_tokens": max_new_tokens,
+        "stop": stops,
+    }
+    if logits_processors:
+        sp_kwargs["logits_processors"] = logits_processors
+    params = SamplingParams(**sp_kwargs)
     reqs = llm.generate(prompts, sampling_params=params, use_tqdm=True)
     outputs = [r.outputs[0].text for r in reqs]
     metrics, records = score_predictions(items, outputs, is_math500=(benchmark_name == "math500"))
@@ -338,6 +354,8 @@ def main() -> None:
     parser.add_argument("--prompt-mode", choices=("completion", "chat"), default="completion")
     parser.add_argument("--max-new-tokens", type=int, default=512)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.45)
+    parser.add_argument("--wn-rules", type=Path, default=None, help="Optional ACL WN rule JSON for inference-time neutralization.")
+    parser.add_argument("--wn-strength", type=float, default=2.5, help="WN inverse watermark strength (default: 2.5).")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--self-test", action="store_true")
@@ -386,6 +404,8 @@ def main() -> None:
     from vllm import LLM
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_path, trust_remote_code=True)
+    wn_proc = _load_wn_logits_processor(args.wn_rules, args.wn_strength, tokenizer)
+    wn_procs = [wn_proc] if wn_proc is not None else None
     if os.getenv("M3_GPU_HANDOFF") == "1":
         from diagnostics.m3_auto.gpu import gpu_ready
         gpu_ready()
@@ -407,6 +427,7 @@ def main() -> None:
             prompt_mode=args.prompt_mode,
             max_new_tokens=args.max_new_tokens,
             limit=args.limit,
+            logits_processors=wn_procs,
         )
         existing_results[b] = metrics
         pred_file = out_dir / f"{b}_predictions.jsonl"
@@ -426,6 +447,8 @@ def main() -> None:
         "prompt_mode": args.prompt_mode,
         "fewshot": 5,
         "limited": args.limit is not None,
+        "wn_rules": str(args.wn_rules) if args.wn_rules is not None else None,
+        "wn_strength": args.wn_strength if args.wn_rules is not None else None,
         "benchmarks": existing_results,
     }
     summary_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

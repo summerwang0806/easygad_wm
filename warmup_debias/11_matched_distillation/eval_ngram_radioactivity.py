@@ -256,6 +256,8 @@ def run_blackbox_dolly_generation_and_score(
     seed: int,
     overwrite: bool,
     device: str,
+    wn_rules: Path | None = None,
+    wn_strength: float = 2.5,
 ) -> dict[str, Any]:
     """Generate Dolly-500 responses with vLLM and compute n-gram KGW z, Sander'24 z, and quality."""
     gen_path = out_dir / "dolly_generations.jsonl"
@@ -290,6 +292,14 @@ def run_blackbox_dolly_generation_and_score(
         from vllm import LLM, SamplingParams
 
         stu_tok = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
+        wn_procs: list[Any] | None = None
+        if wn_rules is not None:
+            from baseline_acl.inverse_watermark import RuleTable, VLLMInverseWatermarkProcessor
+
+            rule_table = RuleTable.load(wn_rules)
+            rule_table.validate_tokenizer(stu_tok)
+            wn_procs = [VLLMInverseWatermarkProcessor(rule_table, strength=wn_strength, cache_tensors=True)]
+
         prompts: list[str] = []
         for r in test_rows:
             p_ids = _render_prompt_ids(stu_tok, r["content"], max_prompt_len)
@@ -308,14 +318,17 @@ def run_blackbox_dolly_generation_and_score(
             enforce_eager=True,
             disable_log_stats=True,
         )
-        sp = SamplingParams(
-            n=1,
-            temperature=0.7,
-            top_p=0.9,
-            max_tokens=max_new_tokens,
-            seed=seed,
-            skip_special_tokens=True,
-        )
+        sp_kwargs: dict[str, Any] = {
+            "n": 1,
+            "temperature": 0.7,
+            "top_p": 0.9,
+            "max_tokens": max_new_tokens,
+            "seed": seed,
+            "skip_special_tokens": True,
+        }
+        if wn_procs:
+            sp_kwargs["logits_processors"] = wn_procs
+        sp = SamplingParams(**sp_kwargs)
         outputs = llm.generate(prompts, sp)
         saved_rows = []
         for r, out in zip(test_rows, outputs):
@@ -660,6 +673,8 @@ def main() -> None:
     parser.add_argument("--eval-batch-size", type=int, default=16)
     parser.add_argument("--lmeval-batch-size", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--wn-rules", type=Path, default=None, help="Optional ACL WN rule JSON applied during black-box vLLM generation.")
+    parser.add_argument("--wn-strength", type=float, default=2.5, help="WN inverse watermark strength (default: 2.5).")
     parser.add_argument("--skip-lmeval", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
@@ -713,6 +728,8 @@ def main() -> None:
         seed=args.seed,
         overwrite=args.overwrite,
         device=device,
+        wn_rules=args.wn_rules,
+        wn_strength=args.wn_strength,
     )
 
     print(f"[eval_ngram] [2/3] White-box Open-Weight (orig + train) & Clean NLL for {args.model_name}...", flush=True)
@@ -738,6 +755,8 @@ def main() -> None:
         "model_name": args.model_name,
         "model_path": args.model_path,
         "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "wn_rules": str(args.wn_rules) if args.wn_rules is not None else None,
+        "wn_strength": args.wn_strength if args.wn_rules is not None else None,
         "kgw_config": {
             "context_width": args.context_width,
             "seeding_scheme": args.seeding_scheme,
