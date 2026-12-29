@@ -233,6 +233,7 @@ def parse(argv=None):
     p.add_argument("--methods", nargs="+", choices=METHOD_NAMES, default=list(METHOD_NAMES))
     p.add_argument("--ns", nargs="+", type=int, choices=ALL_NS, default=[1], help="Default: n=1 (fast check)")
     p.add_argument("--domains", nargs="+", choices=("dolly", "math"), default=["dolly", "math"])
+    p.add_argument("--handoff-gb", type=float, default=16.0)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--summary-only", action="store_true")
     return p.parse_args(argv)
@@ -256,34 +257,61 @@ def main(argv=None) -> None:
             print(f"  [{st:7s}] {cell.job(dom)} (q={cell.method.keep_ratio})")
         return
 
-    preflight()
     student = model_dir("Qwen2.5-0.5B")
     teacher = model_dir("Qwen2.5-14B-Instruct")
-    gpu = RetryGPU(WorkerGPU(args.gpu))
-    jobs = SubsampleJobs(args.run_id, student, teacher, gpu.total_gb)
+    check_args = argparse.Namespace(gpu=str(args.gpu), until=max(args.ns), squad=False)
+    total_gb = preflight(check_args, student, teacher)
+    runner = SubsampleJobs(args.run_id, student, teacher, total_gb)
+    locks = out_dir / ".locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    (out_dir / "jobs").mkdir(parents=True, exist_ok=True)
+    (out_dir / "errors").mkdir(parents=True, exist_ok=True)
 
-    for cell, dom in tasks:
-        jname = cell.job(dom)
-        jp = jobs.out / "jobs" / f"{jname}.json"
-        if jp.is_file():
-            print(f"[edge_subsample] SKIP {jname} (done)", flush=True)
-            continue
-        with lock(jobs.out / "locks" / f"{jname}.lock"):
+    with WorkerGPU(args.gpu, args.handoff_gb) as guard:
+        for cell, dom in tasks:
+            jname = cell.job(dom)
+            jp = out_dir / "jobs" / f"{jname}.json"
             if jp.is_file():
+                print(f"[edge_subsample] SKIP {jname} (done)", flush=True)
                 continue
-            print(f"[edge_subsample] START {jname} (q={cell.method.keep_ratio}) on GPU {args.gpu}", flush=True)
-            t0 = time.time()
-            try:
-                jobs.run(cell, dom, gpu)
-            except Exception:
-                err_p = jobs.out / "errors" / f"{jname}.log"
-                err_p.parent.mkdir(parents=True, exist_ok=True)
-                err_p.write_text(traceback.format_exc(), encoding="utf-8")
-                raise
-            print(f"[edge_subsample] DONE {jname} in {time.time() - t0:.1f}s", flush=True)
-            render_report(out_dir, args.ns)
+            while not jp.is_file():
+                needed = runner.admission(cell, dom)
+                free = guard.available_gb()
+                if free < needed:
+                    print(
+                        f"[GPU {args.gpu}] waiting for VRAM · free={free:.1f} GiB < need={needed:.1f} GiB ({jname})",
+                        flush=True,
+                    )
+                    guard.release()
+                    time.sleep(30)
+                    continue
+                with lock(locks / jname, blocking=False) as acquired:
+                    if not acquired:
+                        print(f"[edge_subsample] {jname} locked by another worker; skipping", flush=True)
+                        break
+                    if jp.is_file():
+                        break
+                    print(f"[GPU {args.gpu}] START {jname} (q={cell.method.keep_ratio})", flush=True)
+                    t0 = time.time()
+                    try:
+                        data = runner.execute(cell, dom, guard)
+                        with lock(locks / "state"):
+                            atomic(jp, data)
+                            render_report(out_dir, args.ns)
+                        print(f"[GPU {args.gpu}] DONE {jname} in {time.time() - t0:.1f}s", flush=True)
+                    except RetryGPU as exc:
+                        guard.release()
+                        print(f"[GPU {args.gpu}] RETRY {jname} in 60s · {exc}", flush=True)
+                        time.sleep(60)
+                    except Exception:
+                        guard.release()
+                        reason = traceback.format_exc()
+                        atomic(out_dir / "errors" / f"{jname}.log", reason)
+                        print(reason, flush=True)
+                        raise
 
-    render_report(out_dir, args.ns)
+    with lock(locks / "state"):
+        render_report(out_dir, args.ns)
 
 
 if __name__ == "__main__":
