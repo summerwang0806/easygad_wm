@@ -470,6 +470,7 @@ def build_matched_pair_plan(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    rb_edge_keep_ratio: float = 1.0,
 ) -> MatchedPairPlan:
     """Match cross-response positions sharing the same n-gram predecessor window on CPU.
 
@@ -485,6 +486,8 @@ def build_matched_pair_plan(
         raise ValueError(f"prefix_len must be >= 1, got {prefix_len}")
     if pair_dedupe not in ("none", "distinct", "canonical", "collapse", "rb_cross", "rb_cross_uniform", "rb_intra"):
         raise ValueError(f"Unsupported pair_dedupe={pair_dedupe!r}")
+    if not (0.0 < float(rb_edge_keep_ratio) <= 1.0):
+        raise ValueError(f"rb_edge_keep_ratio must be in (0.0, 1.0], got {rb_edge_keep_ratio!r}")
     if pair_degree_norm not in ("none", "inv_sqrt", "inv_max", "inv_deg_avg", "sinkhorn"):
         raise ValueError(f"Unsupported pair_degree_norm={pair_degree_norm!r}")
     if pair_dedupe in ("rb_cross", "rb_cross_uniform", "rb_intra"):
@@ -604,6 +607,49 @@ def build_matched_pair_plan(
             n_u = sum(len(locs) for locs in row_locs)
             sampled_locations += n_u
             n_rows = len(row_locs)
+            if rb_edge_keep_ratio < 1.0:
+                # Target-free without-replacement edge subsampling with exact Horvitz-Thompson
+                # inclusion-probability scaling (m_u / k) so E[L_q | batch] == L_RB_cross exactly
+                # and watermark invariance (max |gb| == 0) is strictly preserved.
+                group_edges: list[tuple[int, int, int, int, float]] = []
+                for idx_a in range(n_rows):
+                    locs_a = row_locs[idx_a]
+                    c_a = len(locs_a)
+                    deg_a = n_u - c_a
+                    if deg_a > max_deg_rb:
+                        max_deg_rb = deg_a
+                    inv_a = 1.0 / float(deg_a)
+                    for idx_b in range(idx_a + 1, n_rows):
+                        locs_b = row_locs[idx_b]
+                        c_b = len(locs_b)
+                        deg_b = n_u - c_b
+                        if deg_b > max_deg_rb:
+                            max_deg_rb = deg_b
+                        w_ab = pref_w if uniform_edge else 0.5 * (inv_a + 1.0 / float(deg_b)) * pref_w
+                        for i, t in locs_a:
+                            for j, s in locs_b:
+                                group_edges.append((i, t, j, s, w_ab))
+                m_u = len(group_edges)
+                k_keep = max(1, min(m_u, int(round(float(rb_edge_keep_ratio) * m_u))))
+                kept_edges = group_edges if k_keep >= m_u else rng.sample(group_edges, k_keep)
+                ht_scale = float(m_u) / float(k_keep)
+                total_pairs_rb += k_keep
+                for i, t, j, s, w_ab in kept_edges:
+                    w_eff = w_ab * ht_scale
+                    total_weight_rb += w_eff
+                    if w_eff > 0.0:
+                        w_log_w_sum += w_eff * math.log(w_eff)
+                    a = y_cpu[i][t + 1]
+                    b = y_cpu[j][s + 1]
+                    if a != b:
+                        e_rows.extend((i, i, j, j))
+                        e_cols.extend((t, t, s, s))
+                        e_toks.extend((a, b, b, a))
+                        if use_edge_weights or ht_scale != 1.0:
+                            e_weights.append(w_eff)
+                    else:
+                        equal_weight_rb += w_eff
+                continue
             for idx_a in range(n_rows):
                 locs_a = row_locs[idx_a]
                 c_a = len(locs_a)
@@ -825,6 +871,7 @@ def matched_loss(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    rb_edge_keep_ratio: float = 1.0,
 ) -> tuple[torch.Tensor, dict[str, Any]]:
     """Single-tensor `[B, T, V]` interface compatible with `icml2027/matched_distillation.py`."""
     if logits.ndim != 3 or labels.shape != logits.shape[:2]:
@@ -843,6 +890,7 @@ def matched_loss(
         pair_degree_norm=pair_degree_norm,
         pair_sinkhorn_iters=pair_sinkhorn_iters,
         prefix_weights=prefix_weights,
+        rb_edge_keep_ratio=rb_edge_keep_ratio,
     )
     if plan.informative_pairs == 0:
         loss = compute_matched_loss_from_scores(None, plan, logits[0, 0, 0].float())
@@ -1122,6 +1170,7 @@ def forward_chunked_matched_and_stop_loss(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    rb_edge_keep_ratio: float = 1.0,
     unm_mode: str = "none",
     unm_weight: float = 1.0,
     unm_pnce_k: int = 4,
@@ -1184,6 +1233,7 @@ def forward_chunked_matched_and_stop_loss(
         pair_degree_norm=pair_degree_norm,
         pair_sinkhorn_iters=pair_sinkhorn_iters,
         prefix_weights=prefix_weights,
+        rb_edge_keep_ratio=rb_edge_keep_ratio,
     )
     chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
     num_chunks = len(chunk_specs)
@@ -1866,6 +1916,7 @@ def _forward_and_backward_matched_stop_low_vram(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    rb_edge_keep_ratio: float = 1.0,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[float, float, float, float, dict[str, Any]]:
@@ -1894,6 +1945,7 @@ def _forward_and_backward_matched_stop_low_vram(
         pair_degree_norm=pair_degree_norm,
         pair_sinkhorn_iters=pair_sinkhorn_iters,
         prefix_weights=prefix_weights,
+        rb_edge_keep_ratio=rb_edge_keep_ratio,
     )
     chunk_specs, inv_perm = prepare_microbatch_gather_plan(plan, bsz, micro_batch_size)
     num_chunks = len(chunk_specs)
@@ -2062,6 +2114,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     pair_degree_norm: str = "none",
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
+    rb_edge_keep_ratio: float = 1.0,
     unm_mode: str = "none",
     unm_weight: float = 1.0,
     unm_pnce_k: int = 4,
@@ -2165,6 +2218,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
                 pair_degree_norm=pair_degree_norm,
                 pair_sinkhorn_iters=pair_sinkhorn_iters,
                 prefix_weights=prefix_weights,
+                rb_edge_keep_ratio=rb_edge_keep_ratio,
                 rng=rng,
                 device=device,
             )
@@ -2193,6 +2247,7 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             pair_degree_norm=pair_degree_norm,
             pair_sinkhorn_iters=pair_sinkhorn_iters,
             prefix_weights=prefix_weights,
+            rb_edge_keep_ratio=rb_edge_keep_ratio,
             unm_mode=unm_mode,
             unm_weight=unm_weight,
             unm_pnce_k=unm_pnce_k,

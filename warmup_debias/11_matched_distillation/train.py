@@ -195,6 +195,13 @@ def main() -> None:
              "or rb_intra (rb_cross + intra-response fallback on structurally unmatched singleton prefixes)",
     )
     parser.add_argument(
+        "--rb-edge-keep-ratio",
+        type=float,
+        default=1.0,
+        help="For rb_cross* modes, fraction q in (0, 1] of complete-graph edges sampled without replacement "
+             "(with exact Horvitz-Thompson scaling m_u/k; default 1.0 = full complete graph).",
+    )
+    parser.add_argument(
         "--pair-degree-norm",
         choices=["none", "inv_sqrt", "inv_max", "inv_deg_avg", "sinkhorn"],
         default="none",
@@ -700,6 +707,7 @@ def main() -> None:
                     pair_degree_norm=args.pair_degree_norm,
                     pair_sinkhorn_iters=args.pair_sinkhorn_iters,
                     prefix_weights=prefix_balance_weights,
+                    rb_edge_keep_ratio=args.rb_edge_keep_ratio,
                     unm_mode=args.unm_mode,
                     unm_weight=args.unm_weight,
                     unm_pnce_k=args.unm_pnce_k,
