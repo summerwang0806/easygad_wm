@@ -193,7 +193,17 @@ class PhiJobs(Jobs):
                 pass
         return self.train_gb
 
-    def run_basin_eval(self, cell: Cell, guard: Any) -> Path | None:
+    def basin_eval_done(self, cell: Cell) -> bool:
+        if cell.n != 1:
+            return True
+        jname = cell.job("dolly")
+        rec_path = self.out / "eval_suite" / jname / "eval_record.json"
+        if not rec_path.is_file():
+            return False
+        rec = _load_job(rec_path) or {}
+        return all(rec.get(k) for k in ("open_weight", "displacement", "basin_geometry", "dolly_quality"))
+
+    def run_basin_eval(self, cell: Cell, guard: Any, eval_batch_size: int = 8) -> Path | None:
         """Optional fast paper-protocol eval (Open-Weight + Displacement + Basin Scan + Dolly Quality)."""
         if cell.n != 1:
             return None
@@ -203,10 +213,8 @@ class PhiJobs(Jobs):
             return None
         eval_out = self.out / "eval_suite"
         rec_path = eval_out / jname / "eval_record.json"
-        if rec_path.is_file():
-            rec = _load_job(rec_path) or {}
-            if all(rec.get(k) for k in ("open_weight", "displacement", "basin_geometry", "dolly_quality")):
-                return rec_path
+        if self.basin_eval_done(cell):
+            return rec_path
         cmd = [
             sys.executable,
             str(EVAL_SUITE_SCRIPT),
@@ -223,7 +231,7 @@ class PhiJobs(Jobs):
             "--radius-2d", "8.422735",
             "--radius-1d", "11.230313",
             "--gpu-memory-utilization", self.util,
-            "--eval-batch-size", "16",
+            "--eval-batch-size", str(eval_batch_size),
             "--run-open-weight",
             "--run-displacement",
             "--run-basin-scan",
@@ -401,6 +409,18 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Also run fast paper-protocol eval_suite (OW + Displacement + Basin Scan + Dolly Quality) on Dolly n=1",
     )
+    p.add_argument(
+        "--basin-eval-bs",
+        type=int,
+        default=8,
+        help="Batch size for Open-Weight / basin scan in --with-basin-eval (default 8; lower reduces VRAM)",
+    )
+    p.add_argument(
+        "--oom-max-retries",
+        type=int,
+        default=60,
+        help="Max OOM / RetryGPU retries per stage with 60s backoff (default 60)",
+    )
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--summary-only", action="store_true")
     args = p.parse_args(argv)
@@ -449,6 +469,7 @@ def main(argv: list[str] | None = None) -> None:
             if jp.is_file():
                 print(f"[m2_phi] SKIP {jname} (done)", flush=True)
             else:
+                job_retries = 0
                 while not jp.is_file():
                     needed = runner.admission(cell, dom)
                     free = guard.available_gb()
@@ -460,6 +481,7 @@ def main(argv: list[str] | None = None) -> None:
                         guard.release()
                         time.sleep(30)
                         continue
+                    retry_after_lock = False
                     with lock(locks / jname, blocking=False) as acquired:
                         if not acquired:
                             print(f"[m2_phi] {jname} locked by another worker; skipping", flush=True)
@@ -476,30 +498,77 @@ def main(argv: list[str] | None = None) -> None:
                             print(f"[GPU {args.gpu}] DONE {jname} in {time.time() - t0:.1f}s", flush=True)
                         except RetryGPU as exc:
                             guard.release()
-                            print(f"[GPU {args.gpu}] RETRY {jname} in 60s · {exc}", flush=True)
-                            time.sleep(60)
+                            job_retries += 1
+                            if job_retries >= args.oom_max_retries:
+                                reason = traceback.format_exc()
+                                atomic(out_dir / "errors" / f"{jname}.log", reason)
+                                raise
+                            print(
+                                f"[GPU {args.gpu}] RETRY {jname} "
+                                f"({job_retries}/{args.oom_max_retries}) in 60s · {exc}",
+                                flush=True,
+                            )
+                            retry_after_lock = True
                         except Exception:
                             guard.release()
                             reason = traceback.format_exc()
                             atomic(out_dir / "errors" / f"{jname}.log", reason)
                             print(reason, flush=True)
                             raise
+                    if retry_after_lock:
+                        time.sleep(60)
 
             if args.with_basin_eval and dom == "dolly" and cell.n == 1 and jp.is_file():
                 b_lock_name = f"basin_{jname}"
-                with lock(locks / b_lock_name, blocking=False) as acquired:
-                    if acquired:
-                        print(f"[GPU {args.gpu}] BASIN_EVAL {jname}", flush=True)
+                b_retries = 0
+                while not runner.basin_eval_done(cell):
+                    free = guard.available_gb()
+                    if free < runner.eval_gb:
+                        print(
+                            f"[GPU {args.gpu}] waiting for VRAM before BASIN_EVAL · "
+                            f"free={free:.1f} GiB < need={runner.eval_gb:.1f} GiB ({jname})",
+                            flush=True,
+                        )
+                        guard.release()
+                        time.sleep(30)
+                        continue
+                    retry_after_lock = False
+                    with lock(locks / b_lock_name, blocking=False) as acquired:
+                        if not acquired:
+                            print(f"[m2_phi] BASIN_EVAL {jname} locked by another worker; skipping", flush=True)
+                            break
+                        if runner.basin_eval_done(cell):
+                            break
+                        print(
+                            f"[GPU {args.gpu}] BASIN_EVAL {jname} "
+                            f"(bs={args.basin_eval_bs}, attempt={b_retries + 1}/{args.oom_max_retries})",
+                            flush=True,
+                        )
                         try:
-                            runner.run_basin_eval(cell, guard)
+                            runner.run_basin_eval(cell, guard, eval_batch_size=args.basin_eval_bs)
                             with lock(locks / "state"):
                                 render_report(out_dir, args.methods, args.ns)
+                        except RetryGPU as exc:
+                            guard.release()
+                            b_retries += 1
+                            if b_retries >= args.oom_max_retries:
+                                reason = traceback.format_exc()
+                                atomic(out_dir / "errors" / f"basin_{jname}.log", reason)
+                                raise
+                            print(
+                                f"[GPU {args.gpu}] RETRY BASIN_EVAL {jname} "
+                                f"({b_retries}/{args.oom_max_retries}) in 60s · {exc}",
+                                flush=True,
+                            )
+                            retry_after_lock = True
                         except Exception:
                             guard.release()
                             reason = traceback.format_exc()
                             atomic(out_dir / "errors" / f"basin_{jname}.log", reason)
                             print(reason, flush=True)
                             raise
+                    if retry_after_lock:
+                        time.sleep(60)
 
     with lock(locks / "state"):
         render_report(out_dir, args.methods, args.ns)
