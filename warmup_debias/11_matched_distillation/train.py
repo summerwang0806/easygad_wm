@@ -113,6 +113,24 @@ def main() -> None:
         help="Content loss on informative pairs: 'matched' (M1 pairwise) or 'pair_weighted_ce' (Pair-Weighted Masked SFT)",
     )
     parser.add_argument(
+        "--pair-loss-fn",
+        choices=list(loss_mod.PAIR_LOSS_FNS),
+        default="logistic",
+        help="Margin loss phi(Delta) applied to the cross-context difference Delta (default 'logistic')",
+    )
+    parser.add_argument(
+        "--pair-loss-margin",
+        type=float,
+        default=1.0,
+        help="Margin hyperparameter m > 0 for hinge / squared_hinge pair loss (default 1.0)",
+    )
+    parser.add_argument(
+        "--pair-loss-scale",
+        type=float,
+        default=1.0,
+        help="Positive multiplicative scale factor on phi(Delta), e.g. 2.0 to match sigmoid slope at Delta=0 (default 1.0)",
+    )
+    parser.add_argument(
         "--unmatched-ce-weight",
         type=float,
         default=0.0,
@@ -327,6 +345,11 @@ def main() -> None:
         help="Disable final-prompt-token boundary matching when pairing examples for Prompt-Swap",
     )
     args = parser.parse_args()
+    loss_mod.pair_loss_equal_constant(
+        pair_loss_fn=args.pair_loss_fn,
+        pair_loss_margin=args.pair_loss_margin,
+        pair_loss_scale=args.pair_loss_scale,
+    )
 
     use_local = args.unm_mode in ("local_ema", "local_consistency")
     mtp_enabled = args.mtp_horizon > 0 or args.mtp_weight > 0.0
@@ -581,7 +604,8 @@ def main() -> None:
     print(
         f"[11_matched_distillation] samples={len(ds)}, match_bsz={args.batch_size}, "
         f"micro_bsz={args.micro_batch_size}, total_steps={total_steps}, lr={args.lr}, "
-        f"content_loss_mode={args.content_loss_mode}, unmatched_ce_weight={args.unmatched_ce_weight}, "
+        f"content_loss_mode={args.content_loss_mode}, pair_loss_fn={args.pair_loss_fn} "
+        f"(margin={args.pair_loss_margin}, scale={args.pair_loss_scale}), unmatched_ce_weight={args.unmatched_ce_weight}, "
         f"m3_weight={args.m3_weight}, m3_window={args.m3_window}, m3_min_future={args.m3_min_future}, "
         f"m3_future_skip={args.m3_future_skip}, m3_head_lr={m3_head_base_lr if m3_enabled else 0.0}, "
         f"m3_head_init={args.m3_head_init if m3_enabled else 'none'}, "
@@ -708,6 +732,9 @@ def main() -> None:
                     pair_sinkhorn_iters=args.pair_sinkhorn_iters,
                     prefix_weights=prefix_balance_weights,
                     rb_edge_keep_ratio=args.rb_edge_keep_ratio,
+                    pair_loss_fn=args.pair_loss_fn,
+                    pair_loss_margin=args.pair_loss_margin,
+                    pair_loss_scale=args.pair_loss_scale,
                     unm_mode=args.unm_mode,
                     unm_weight=args.unm_weight,
                     unm_pnce_k=args.unm_pnce_k,
@@ -904,6 +931,9 @@ def main() -> None:
             "method": "11_matched_distillation",
             "prefix_len": int(args.prefix_len),
             "content_loss_mode": "only_prompt_swap" if args.only_prompt_swap else args.content_loss_mode,
+            "pair_loss_fn": str(args.pair_loss_fn),
+            "pair_loss_margin": float(args.pair_loss_margin),
+            "pair_loss_scale": float(args.pair_loss_scale),
             "unmatched_ce_weight": float(args.unmatched_ce_weight),
             "m3_weight": float(args.m3_weight),
             "m3_window": int(args.m3_window),

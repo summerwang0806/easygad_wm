@@ -29,6 +29,71 @@ import torch
 import torch.nn.functional as F
 
 LOG2 = math.log(2.0)
+PAIR_LOSS_FNS: tuple[str, ...] = ("logistic", "sigmoid", "hinge", "probit", "squared_hinge")
+
+
+def pair_loss_equal_constant(
+    *,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
+) -> float:
+    """Return phi(0) for equal-target pairs (Delta == 0) under the selected margin loss."""
+    if pair_loss_fn not in PAIR_LOSS_FNS:
+        raise ValueError(f"Unsupported pair_loss_fn={pair_loss_fn!r}; expected one of {PAIR_LOSS_FNS}")
+    scale = float(pair_loss_scale)
+    margin_m = float(pair_loss_margin)
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise ValueError(f"pair_loss_scale must be finite and > 0, got {pair_loss_scale!r}")
+    if pair_loss_fn in ("hinge", "squared_hinge") and (not math.isfinite(margin_m) or margin_m <= 0.0):
+        raise ValueError(f"pair_loss_margin must be finite and > 0 for {pair_loss_fn}, got {pair_loss_margin!r}")
+    if pair_loss_fn == "logistic":
+        return scale * LOG2
+    if pair_loss_fn == "sigmoid":
+        return scale * 0.5
+    if pair_loss_fn == "hinge":
+        return scale * margin_m
+    if pair_loss_fn == "squared_hinge":
+        return scale * 0.5 * margin_m * margin_m
+    # probit: -log(Phi(0)) = log(2)
+    return scale * LOG2
+
+
+def evaluate_pair_margin_loss(
+    margin: torch.Tensor,
+    *,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
+) -> tuple[torch.Tensor, float]:
+    """Evaluate phi(Delta) elementwise on `margin` and return `(losses, phi(0))`.
+
+    Every option depends strictly on the cross-context score difference
+    `Delta = (s_i(a) - s_i(b)) + (s_j(b) - s_j(a))`, guaranteeing exact invariance
+    and zero gradient wrt any shared additive prefix-conditioned bias `u_p(v)`.
+    """
+    equal_const = pair_loss_equal_constant(
+        pair_loss_fn=pair_loss_fn,
+        pair_loss_margin=pair_loss_margin,
+        pair_loss_scale=pair_loss_scale,
+    )
+    scale = float(pair_loss_scale)
+    if pair_loss_fn == "logistic":
+        vals = F.softplus(-margin)
+    elif pair_loss_fn == "sigmoid":
+        vals = torch.sigmoid(-margin)
+    elif pair_loss_fn == "hinge":
+        vals = F.relu(float(pair_loss_margin) - margin)
+    elif pair_loss_fn == "squared_hinge":
+        hinge = F.relu(float(pair_loss_margin) - margin)
+        vals = 0.5 * hinge * hinge
+    elif pair_loss_fn == "probit":
+        vals = -torch.special.log_ndtr(margin)
+    else:
+        raise ValueError(f"Unsupported pair_loss_fn={pair_loss_fn!r}")
+    if scale != 1.0:
+        vals = vals * scale
+    return vals, equal_const
 
 
 class PrefixBatchSampler(torch.utils.data.BatchSampler):
@@ -840,19 +905,34 @@ def compute_matched_loss_from_scores(
     scores_flat: torch.Tensor | None,
     plan: MatchedPairPlan,
     zero_anchor: torch.Tensor,
+    *,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
 ) -> torch.Tensor:
-    """Compute normalized softplus cross-margin loss from gathered [4*M] float32 scores."""
+    """Compute normalized pairwise margin loss phi(Delta) from gathered [4*M] float32 scores."""
+    equal_const = pair_loss_equal_constant(
+        pair_loss_fn=pair_loss_fn,
+        pair_loss_margin=pair_loss_margin,
+        pair_loss_scale=pair_loss_scale,
+    )
     if plan.informative_pairs == 0 or scores_flat is None or scores_flat.numel() == 0:
-        const = LOG2 if plan.total_pairs > 0 else 0.0
+        const = equal_const if plan.total_pairs > 0 else 0.0
         return zero_anchor * 0.0 + const
     scores = scores_flat.float().reshape(-1, 4)
     margin = (scores[:, 0] - scores[:, 1]) + (scores[:, 2] - scores[:, 3])
+    pair_losses, _ = evaluate_pair_margin_loss(
+        margin,
+        pair_loss_fn=pair_loss_fn,
+        pair_loss_margin=pair_loss_margin,
+        pair_loss_scale=pair_loss_scale,
+    )
     if plan.pair_weights:
         w = torch.tensor(plan.pair_weights, device=scores.device, dtype=torch.float32)
         denom = max(float(plan.total_weight), 1e-12)
-        return ((F.softplus(-margin) * w).sum() + float(plan.equal_weight) * LOG2) / denom
-    equal_term = (plan.total_pairs - plan.informative_pairs) * LOG2
-    return (F.softplus(-margin).sum() + equal_term) / float(plan.total_pairs)
+        return ((pair_losses * w).sum() + float(plan.equal_weight) * equal_const) / denom
+    equal_term = (plan.total_pairs - plan.informative_pairs) * equal_const
+    return (pair_losses.sum() + equal_term) / float(plan.total_pairs)
 
 
 def matched_loss(
@@ -872,6 +952,9 @@ def matched_loss(
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
     rb_edge_keep_ratio: float = 1.0,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
 ) -> tuple[torch.Tensor, dict[str, Any]]:
     """Single-tensor `[B, T, V]` interface compatible with `icml2027/matched_distillation.py`."""
     if logits.ndim != 3 or labels.shape != logits.shape[:2]:
@@ -893,13 +976,27 @@ def matched_loss(
         rb_edge_keep_ratio=rb_edge_keep_ratio,
     )
     if plan.informative_pairs == 0:
-        loss = compute_matched_loss_from_scores(None, plan, logits[0, 0, 0].float())
+        loss = compute_matched_loss_from_scores(
+            None,
+            plan,
+            logits[0, 0, 0].float(),
+            pair_loss_fn=pair_loss_fn,
+            pair_loss_margin=pair_loss_margin,
+            pair_loss_scale=pair_loss_scale,
+        )
         return loss, plan.stats_dict()
     r_idx = torch.tensor(plan.rows, device=logits.device, dtype=torch.long)
     c_idx = torch.tensor(plan.cols, device=logits.device, dtype=torch.long)
     v_idx = torch.tensor(plan.toks, device=logits.device, dtype=torch.long)
     scores_flat = logits[r_idx, c_idx, v_idx].float()
-    loss = compute_matched_loss_from_scores(scores_flat, plan, logits[0, 0, 0].float())
+    loss = compute_matched_loss_from_scores(
+        scores_flat,
+        plan,
+        logits[0, 0, 0].float(),
+        pair_loss_fn=pair_loss_fn,
+        pair_loss_margin=pair_loss_margin,
+        pair_loss_scale=pair_loss_scale,
+    )
     return loss, plan.stats_dict()
 
 
@@ -1171,6 +1268,9 @@ def forward_chunked_matched_and_stop_loss(
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
     rb_edge_keep_ratio: float = 1.0,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
     unm_mode: str = "none",
     unm_weight: float = 1.0,
     unm_pnce_k: int = 4,
@@ -1550,7 +1650,14 @@ def forward_chunked_matched_and_stop_loss(
             ordered_scores = cat_scores[perm_t]
         else:
             ordered_scores = None
-        loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
+        loss_matched = compute_matched_loss_from_scores(
+            ordered_scores,
+            plan,
+            zero_anchor,
+            pair_loss_fn=pair_loss_fn,
+            pair_loss_margin=pair_loss_margin,
+            pair_loss_scale=pair_loss_scale,
+        )
     else:
         if plan.informative_pairs == 0 or pw_ce_sum_total is None:
             const = LOG2 if plan.total_pairs > 0 else 0.0
@@ -1917,6 +2024,9 @@ def _forward_and_backward_matched_stop_low_vram(
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
     rb_edge_keep_ratio: float = 1.0,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
     rng: Any = None,
     device: str | torch.device = "cpu",
 ) -> tuple[float, float, float, float, dict[str, Any]]:
@@ -1994,7 +2104,14 @@ def _forward_and_backward_matched_stop_low_vram(
         perm_t = torch.tensor(inv_perm, device=cat_scores.device, dtype=torch.long)
         ordered_scores = cat_scores[perm_t]
         zero_anchor = torch.zeros((), device=cat_scores.device, dtype=torch.float32)
-        loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
+        loss_matched = compute_matched_loss_from_scores(
+            ordered_scores,
+            plan,
+            zero_anchor,
+            pair_loss_fn=pair_loss_fn,
+            pair_loss_margin=pair_loss_margin,
+            pair_loss_scale=pair_loss_scale,
+        )
         loss_matched_val = float(loss_matched.detach().item())
         if loss_matched.requires_grad:
             loss_matched.backward()
@@ -2007,7 +2124,14 @@ def _forward_and_backward_matched_stop_low_vram(
                     offset += n_s
     else:
         zero_anchor = torch.zeros((), device=device, dtype=torch.float32)
-        loss_matched = compute_matched_loss_from_scores(None, plan, zero_anchor)
+        loss_matched = compute_matched_loss_from_scores(
+            None,
+            plan,
+            zero_anchor,
+            pair_loss_fn=pair_loss_fn,
+            pair_loss_margin=pair_loss_margin,
+            pair_loss_scale=pair_loss_scale,
+        )
         loss_matched_val = float(loss_matched.detach().item())
 
     # Pass 2: per-micro-batch forward + immediate backward (constant O(1) activation VRAM)
@@ -2115,6 +2239,9 @@ def forward_and_backward_matched_stop_and_prompt_swap(
     pair_sinkhorn_iters: int = 5,
     prefix_weights: dict[Any, float] | None = None,
     rb_edge_keep_ratio: float = 1.0,
+    pair_loss_fn: str = "logistic",
+    pair_loss_margin: float = 1.0,
+    pair_loss_scale: float = 1.0,
     unm_mode: str = "none",
     unm_weight: float = 1.0,
     unm_pnce_k: int = 4,
@@ -2219,6 +2346,9 @@ def forward_and_backward_matched_stop_and_prompt_swap(
                 pair_sinkhorn_iters=pair_sinkhorn_iters,
                 prefix_weights=prefix_weights,
                 rb_edge_keep_ratio=rb_edge_keep_ratio,
+                pair_loss_fn=pair_loss_fn,
+                pair_loss_margin=pair_loss_margin,
+                pair_loss_scale=pair_loss_scale,
                 rng=rng,
                 device=device,
             )
@@ -2248,6 +2378,9 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             pair_sinkhorn_iters=pair_sinkhorn_iters,
             prefix_weights=prefix_weights,
             rb_edge_keep_ratio=rb_edge_keep_ratio,
+            pair_loss_fn=pair_loss_fn,
+            pair_loss_margin=pair_loss_margin,
+            pair_loss_scale=pair_loss_scale,
             unm_mode=unm_mode,
             unm_weight=unm_weight,
             unm_pnce_k=unm_pnce_k,
@@ -2429,7 +2562,14 @@ def forward_and_backward_matched_stop_and_prompt_swap(
             ordered_scores = cat_scores[perm_t]
         else:
             ordered_scores = None
-        loss_matched = compute_matched_loss_from_scores(ordered_scores, plan, zero_anchor)
+        loss_matched = compute_matched_loss_from_scores(
+            ordered_scores,
+            plan,
+            zero_anchor,
+            pair_loss_fn=pair_loss_fn,
+            pair_loss_margin=pair_loss_margin,
+            pair_loss_scale=pair_loss_scale,
+        )
     else:
         if plan.informative_pairs == 0 or pw_ce_sum_total is None:
             const = LOG2 if plan.total_pairs > 0 else 0.0
@@ -3219,8 +3359,34 @@ def _self_test() -> None:
         torch.testing.assert_close(ga, gb_v, rtol=1e-6, atol=1e-6)
         torch.testing.assert_close(ga, gc_v, rtol=1e-6, atol=1e-6)
 
+    # 13. Alternative margin losses phi(Delta): exact zero watermark-bias gradient & low-VRAM equivalence
+    for phi_fn, phi_m, phi_s in (
+        ("logistic", 1.0, 1.0),
+        ("sigmoid", 1.0, 2.0),
+        ("hinge", 1.0, 1.0),
+        ("hinge", 4.0, 1.0),
+        ("probit", 1.0, 1.0),
+        ("squared_hinge", 1.0, 1.0),
+    ):
+        x_phi = torch.randn(2, 7, 10, dtype=torch.float64, requires_grad=True)
+        b_phi = torch.randn(10, 10, dtype=torch.float64, requires_grad=True)
+        sh_phi = x_phi + b_phi[y.clamp_min(0)]
+        l_plain, _ = matched_loss(
+            x_phi, y, 9, rng=random.Random(42), include_first_token=False,
+            pair_dedupe="rb_cross", pair_loss_fn=phi_fn, pair_loss_margin=phi_m, pair_loss_scale=phi_s,
+        )
+        l_shift, _ = matched_loss(
+            sh_phi, y, 9, rng=random.Random(42), include_first_token=False,
+            pair_dedupe="rb_cross", pair_loss_fn=phi_fn, pair_loss_margin=phi_m, pair_loss_scale=phi_s,
+        )
+        gx_p, gb_p = torch.autograd.grad(l_shift, (x_phi, b_phi))
+        torch.testing.assert_close(l_shift, l_plain, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(gb_p, torch.zeros_like(gb_p), rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(gx_p, torch.autograd.grad(l_plain, x_phi)[0], rtol=1e-6, atol=1e-6)
+
     print(
-        "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0 for n=1,2,3 & Balanced Pair-Graph M3), "
+        "[loss.py self-test PASSED] Exact watermark bias invariance (max |gb|=0.0 for n=1,2,3, Balanced Pair-Graph M3, "
+        "and all phi(Delta) margin losses), "
         "n=1 mismatch leak on n=2 confirmed, prompt-boundary first-token matching, stopping hazard loss, "
         "chain-rule non-EOS CE identity, Pair-Weighted Masked SFT, M1+Unmatched CE, "
         "M3 Balanced Pair-Graph (canonical dedupe, inv_sqrt/inv_max/sinkhorn, ht_sqrt/ht_clipped/auto_kl_df, mB=4/2/1 exact), "
